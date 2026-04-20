@@ -314,34 +314,9 @@ namespace ShuitNet.ORM.PostgreSQL.LinqToSql
             };
         }
 
-        private static string ConvertToCamelCase(string pascalCaseStr)
-        {
-            return pascalCaseStr[..1].ToLower() + pascalCaseStr[1..];
-        }
-
-        private static string ConvertToSnakeCase(string pascalCaseStr)
-        {
-            var head = pascalCaseStr[..1].ToLower();
-            var body = pascalCaseStr[1..];
-            const string alphabet = "ABCDEFGHIZKLMNOPQRSTUVWXYZ";
-            foreach (var c in alphabet.Where(c => pascalCaseStr.Contains(c)))
-            {
-                body = body.Replace(c.ToString(), $"_{char.ToLower(c)}");
-            }
-            return $"{head}{body}";
-        }
-
-        private static string ConvertToKebabCase(string pascalCaseStr)
-        {
-            var head = pascalCaseStr[..1].ToLower();
-            var body = pascalCaseStr[1..];
-            const string alphabet = "ABCDEFGHIZKLMNOPQRSTUVWXYZ";
-            foreach (var c in alphabet.Where(c => pascalCaseStr.Contains(c)))
-            {
-                body = body.Replace(c.ToString(), $"-{char.ToLower(c)}");
-            }
-            return $"{head}{body}";
-        }
+        private static string ConvertToCamelCase(string pascalCaseStr) => NamingConverter.ToCamelCase(pascalCaseStr);
+        private static string ConvertToSnakeCase(string pascalCaseStr) => NamingConverter.ToSnakeCase(pascalCaseStr);
+        private static string ConvertToKebabCase(string pascalCaseStr) => NamingConverter.ToKebabCase(pascalCaseStr);
     }
 
     public class SqlResult

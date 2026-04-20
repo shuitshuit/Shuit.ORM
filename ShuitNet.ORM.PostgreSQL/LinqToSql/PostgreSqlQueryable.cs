@@ -34,7 +34,8 @@ namespace ShuitNet.ORM.PostgreSQL.LinqToSql
 
         public IEnumerator<T> GetEnumerator()
         {
-            return ((IEnumerable<T>)_provider.Execute(_expression)).GetEnumerator();
+            var sql = _provider.BuildSql<T>(_expression);
+            return _connection.Query<T>(sql.Query, sql.Parameters).GetEnumerator();
         }
 
         IEnumerator IEnumerable.GetEnumerator()
