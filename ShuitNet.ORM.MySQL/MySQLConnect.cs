@@ -168,7 +168,10 @@ namespace ShuitNet.ORM.MySQL
 
             var tableName = GetTableName<T>();
             var keyColumnName = GetKeyColumnName<T>();
+            var softDeleteFilter = BuildSoftDeleteFilter<T>();
             var sql = $"SELECT * FROM {tableName} WHERE `{keyColumnName}` = @key";
+            if (softDeleteFilter != null)
+                sql += $" AND {softDeleteFilter}";
 
             try
             {
@@ -178,18 +181,7 @@ namespace ShuitNet.ORM.MySQL
                 await using var reader = await command.ExecuteReaderAsync();
                 if (!await reader.ReadAsync())
                     throw new InvalidOperationException("Sequence contains no elements.");
-
-                var instance = Activator.CreateInstance<T>(); // デフォルトコンストラクタを呼び出す
-                for (var i = 0; i < reader.FieldCount; i++)
-                {
-                    string fieldName = reader.GetName(i);
-                    // カラム名からプロパティ名を取得
-                    var property = typeof(T).GetProperty(GetPropertyName<T>(fieldName))
-                        ?? throw new InvalidOperationException($"No property matching {fieldName} was found.");
-                    var value = reader.GetValue(i);
-                    SetValue(property, ref instance, value);
-                }
-                return instance;
+                return MapRow<T>(reader);
             }
             catch (Exception ex) when (ex is not InvalidOperationException && ex is not ArgumentException)
             {
@@ -222,11 +214,14 @@ namespace ShuitNet.ORM.MySQL
                 throw new ArgumentException("Key is not anonymous type.");
 
             var tableName = GetTableName<T>();
+            var softDeleteFilter = BuildSoftDeleteFilter<T>();
             var sql = $"SELECT * FROM {tableName} WHERE ";
             sql = key.GetType().GetProperties()
                 .Aggregate(sql, (current, property) =>
                     current + $"`{GetColumnName<T>(property)}` = @{property.Name} AND ");
             sql = sql[..^5];
+            if (softDeleteFilter != null)
+                sql += $" AND {softDeleteFilter}";
 
             try
             {
@@ -240,19 +235,7 @@ namespace ShuitNet.ORM.MySQL
                 await using var reader = await command.ExecuteReaderAsync();
                 T[] values = [];
                 while (await reader.ReadAsync())
-                {
-                    var instance = Activator.CreateInstance<T>(); // デフォルトコンストラクタを呼び出す
-                    for (var i = 0; i < reader.FieldCount; i++)
-                    {
-                        string fieldName = reader.GetName(i);
-                        // カラム名からプロパティ名を取得
-                        var property = typeof(T).GetProperty(GetPropertyName<T>(fieldName))
-                            ?? throw new InvalidOperationException($"No property matching {fieldName} was found.");
-                        var value = reader.GetValue(i);
-                        SetValue(property, ref instance, value);
-                    }
-                    values = values.Append(instance).ToArray();
-                }
+                    values = values.Append(MapRow<T>(reader)).ToArray();
                 return values;
             }
             catch (Exception ex) when (ex is not ArgumentException && ex is not InvalidOperationException && ex is not ArgumentNullException)
@@ -266,11 +249,14 @@ namespace ShuitNet.ORM.MySQL
             ArgumentNullException.ThrowIfNull(parameter, nameof(parameter));
 
             var tableName = GetTableName<T>();
+            var softDeleteFilter = BuildSoftDeleteFilter<T>();
             var sql = $"SELECT * FROM {tableName} WHERE ";
             sql = parameter.GetType().GetProperties()
                 .Aggregate(sql, (current, property) =>
                 current + $"`{GetColumnName<T>(property)}` = @{property.Name} AND ");
             sql = sql[..^5];
+            if (softDeleteFilter != null)
+                sql += $" AND {softDeleteFilter}";
 
             try
             {
@@ -283,19 +269,7 @@ namespace ShuitNet.ORM.MySQL
 
                 await using var reader = await command.ExecuteReaderAsync();
                 if (!await reader.ReadAsync()) throw new InvalidOperationException("Sequence contains no elements.");
-                {
-                    var instance = Activator.CreateInstance<T>(); // デフォルトコンストラクタを呼び出す
-                    for (var i = 0; i < reader.FieldCount; i++)
-                    {
-                        string fieldName = reader.GetName(i);
-                        // カラム名からプロパティ名を取得
-                        var property = typeof(T).GetProperty(GetPropertyName<T>(fieldName))
-                            ?? throw new InvalidOperationException($"No property matching {fieldName} was found.");
-                        var value = reader.GetValue(i);
-                        SetValue(property, ref instance, value);
-                    }
-                    return instance;
-                }
+                return MapRow<T>(reader);
             }
             catch (Exception ex) when (ex is not ArgumentException && ex is not InvalidOperationException && ex is not ArgumentNullException)
             {
@@ -313,9 +287,11 @@ namespace ShuitNet.ORM.MySQL
         /// <exception cref="InvalidOperationException">Thrown when a property cannot be found for mapping or when no elements match the condition.</exception>
         public async Task<IEnumerable<T>> GetAllAsync<T>(Func<T, bool> func)
         {
-            var type = typeof(T);
             var tableName = GetTableName<T>();
+            var softDeleteFilter = BuildSoftDeleteFilter<T>();
             var sql = $"SELECT * FROM {tableName}";
+            if (softDeleteFilter != null)
+                sql += $" WHERE {softDeleteFilter}";
 
             try
             {
@@ -325,18 +301,8 @@ namespace ShuitNet.ORM.MySQL
                 List<T> list = [];
                 while (await reader.ReadAsync())
                 {
-                    var instance = Activator.CreateInstance<T>(); // デフォルトコンストラクタを呼び出す
-                    for (var i = 0; i < reader.FieldCount; i++)
-                    {
-                        var fieldName = reader.GetName(i);
-                        // カラム名からプロパティ名を取得
-                        var property = type.GetProperty(GetPropertyName<T>(fieldName))
-                            ?? throw new InvalidOperationException("Property not found.");
-                        var value = reader.GetValue(i);
-                        SetValue(property, ref instance, value);
-                    }
-                    if (func(instance))
-                        list.Add(instance);
+                    var instance = MapRow<T>(reader);
+                    if (func(instance)) list.Add(instance);
                 }
                 return list.Any() ? list : throw new InvalidOperationException("Sequence contains no elements.");
             }
@@ -350,7 +316,55 @@ namespace ShuitNet.ORM.MySQL
 
         public async Task<IEnumerable<T>> GetAllAsync<T>()
         {
-            var type = typeof(T);
+            var tableName = GetTableName<T>();
+            var softDeleteFilter = BuildSoftDeleteFilter<T>();
+            var sql = $"SELECT * FROM {tableName}";
+            if (softDeleteFilter != null)
+                sql += $" WHERE {softDeleteFilter}";
+
+            try
+            {
+                await using MySqlCommand command = new(sql, _con);
+                command.Transaction = _currentTransaction;
+                await using var reader = await command.ExecuteReaderAsync();
+                List<T> list = [];
+                while (await reader.ReadAsync())
+                    list.Add(MapRow<T>(reader));
+                return list;
+            }
+            catch (Exception ex) when (ex is not ArgumentException && ex is not InvalidOperationException && ex is not ArgumentNullException)
+            {
+                throw DatabaseErrorHelper.CreateException("GetAllAsync", sql, null, ex);
+            }
+        }
+
+        public IEnumerable<T> GetAll<T>() => GetAllAsync<T>().Result;
+
+        public async Task<IEnumerable<T>> GetAllWithDeletedAsync<T>()
+        {
+            var tableName = GetTableName<T>();
+            var sql = $"SELECT * FROM {tableName}";
+
+            try
+            {
+                await using MySqlCommand command = new(sql, _con);
+                command.Transaction = _currentTransaction;
+                await using var reader = await command.ExecuteReaderAsync();
+                List<T> list = [];
+                while (await reader.ReadAsync())
+                    list.Add(MapRow<T>(reader));
+                return list;
+            }
+            catch (Exception ex) when (ex is not ArgumentException && ex is not InvalidOperationException && ex is not ArgumentNullException)
+            {
+                throw DatabaseErrorHelper.CreateException("GetAllWithDeletedAsync", sql, null, ex);
+            }
+        }
+
+        public IEnumerable<T> GetAllWithDeleted<T>() => GetAllWithDeletedAsync<T>().Result;
+
+        public async Task<IEnumerable<T>> GetAllWithDeletedAsync<T>(Func<T, bool> func)
+        {
             var tableName = GetTableName<T>();
             var sql = $"SELECT * FROM {tableName}";
 
@@ -362,27 +376,18 @@ namespace ShuitNet.ORM.MySQL
                 List<T> list = [];
                 while (await reader.ReadAsync())
                 {
-                    var instance = Activator.CreateInstance<T>(); // デフォルトコンストラクタを呼び出す
-                    for (var i = 0; i < reader.FieldCount; i++)
-                    {
-                        var fieldName = reader.GetName(i);
-                        // カラム名からプロパティ名を取得
-                        var property = type.GetProperty(GetPropertyName<T>(fieldName))
-                            ?? throw new InvalidOperationException($"No property matching {fieldName} was found.");
-                        var value = reader.GetValue(i);
-                        SetValue(property, ref instance, value);
-                    }
-                    list.Add(instance);
+                    var instance = MapRow<T>(reader);
+                    if (func(instance)) list.Add(instance);
                 }
-                return list;
+                return list.Any() ? list : throw new InvalidOperationException("Sequence contains no elements.");
             }
             catch (Exception ex) when (ex is not ArgumentException && ex is not InvalidOperationException && ex is not ArgumentNullException)
             {
-                throw DatabaseErrorHelper.CreateException("GetAllAsync", sql, null, ex);
+                throw DatabaseErrorHelper.CreateException("GetAllWithDeletedAsync", sql, null, ex);
             }
         }
 
-        public IEnumerable<T> GetAll<T>() => GetAllAsync<T>().Result;
+        public IEnumerable<T> GetAllWithDeleted<T>(Func<T, bool> func) => GetAllWithDeletedAsync(func).Result;
 
         public async Task<int> DeleteAsync<T>(object key)
         {
@@ -396,13 +401,28 @@ namespace ShuitNet.ORM.MySQL
 
             var tableName = GetTableName<T>();
             var keyColumnName = GetKeyColumnName<T>();
-            var sql = $"DELETE FROM {tableName} WHERE `{keyColumnName}` = @key";
+            var softDeleteProp = GetSoftDeleteProperty<T>();
+            string sql;
+
+            if (softDeleteProp != null)
+            {
+                var softDeleteCol = GetColumnName<T>(softDeleteProp);
+                sql = (softDeleteProp.PropertyType == typeof(bool) || softDeleteProp.PropertyType == typeof(bool?))
+                    ? $"UPDATE {tableName} SET `{softDeleteCol}` = TRUE WHERE `{keyColumnName}` = @key"
+                    : $"UPDATE {tableName} SET `{softDeleteCol}` = @deletedAt WHERE `{keyColumnName}` = @key";
+            }
+            else
+            {
+                sql = $"DELETE FROM {tableName} WHERE `{keyColumnName}` = @key";
+            }
 
             try
             {
                 await using MySqlCommand command = new(sql, _con);
                 command.Transaction = _currentTransaction;
                 command.Parameters.AddWithValue("key", key);
+                if (softDeleteProp != null && softDeleteProp.PropertyType != typeof(bool) && softDeleteProp.PropertyType != typeof(bool?))
+                    command.Parameters.AddWithValue("deletedAt", DateTime.Now);
                 return await command.ExecuteNonQueryAsync();
             }
             catch (Exception ex) when (ex is not ArgumentException && ex is not InvalidOperationException && ex is not ArgumentNullException)
@@ -419,15 +439,30 @@ namespace ShuitNet.ORM.MySQL
 
             var tableName = GetTableName<T>();
             var keyColumnName = GetKeyColumnName<T>();
-            var sql = $"DELETE FROM {tableName} WHERE `{keyColumnName}` = @key";
+            var softDeleteProp = GetSoftDeleteProperty<T>();
+            string sql;
+
+            if (softDeleteProp != null)
+            {
+                var softDeleteCol = GetColumnName<T>(softDeleteProp);
+                sql = (softDeleteProp.PropertyType == typeof(bool) || softDeleteProp.PropertyType == typeof(bool?))
+                    ? $"UPDATE {tableName} SET `{softDeleteCol}` = TRUE WHERE `{keyColumnName}` = @key"
+                    : $"UPDATE {tableName} SET `{softDeleteCol}` = @deletedAt WHERE `{keyColumnName}` = @key";
+            }
+            else
+            {
+                sql = $"DELETE FROM {tableName} WHERE `{keyColumnName}` = @key";
+            }
 
             try
             {
                 await using MySqlCommand command = new(sql, _con);
                 command.Transaction = _currentTransaction;
-                var key = typeof(T).GetProperty(GetPropertyName<T>(keyColumnName))?.GetValue(instance)
+                var key = typeof(T).GetProperty(GetPropertyName<T>(keyColumnName)!)?.GetValue(instance)
                     ?? throw new ArgumentException("Key is null.");
                 command.Parameters.AddWithValue("key", key);
+                if (softDeleteProp != null && softDeleteProp.PropertyType != typeof(bool) && softDeleteProp.PropertyType != typeof(bool?))
+                    command.Parameters.AddWithValue("deletedAt", DateTime.Now);
                 return await command.ExecuteNonQueryAsync();
             }
             catch (Exception ex) when (ex is not ArgumentException && ex is not InvalidOperationException && ex is not ArgumentNullException)
@@ -438,76 +473,77 @@ namespace ShuitNet.ORM.MySQL
 
         public int Delete<T>(T instance) => DeleteAsync(instance).Result;
 
+        public async Task<int> HardDeleteAsync<T>(object key)
+        {
+            ArgumentNullException.ThrowIfNull(key, nameof(key));
+            if (key is string s && string.IsNullOrEmpty(s))
+                throw new ArgumentException("Key is null or empty.");
+
+            var tableName = GetTableName<T>();
+            var keyColumnName = GetKeyColumnName<T>();
+            var sql = $"DELETE FROM {tableName} WHERE `{keyColumnName}` = @key";
+
+            try
+            {
+                await using MySqlCommand command = new(sql, _con);
+                command.Transaction = _currentTransaction;
+                command.Parameters.AddWithValue("key", key);
+                return await command.ExecuteNonQueryAsync();
+            }
+            catch (Exception ex) when (ex is not ArgumentException && ex is not InvalidOperationException && ex is not ArgumentNullException)
+            {
+                throw DatabaseErrorHelper.CreateException("HardDeleteAsync", sql, new { key }, ex);
+            }
+        }
+
+        public int HardDelete<T>(object key) => HardDeleteAsync<T>(key).Result;
+
+        public async Task<int> HardDeleteAsync<T>(T instance)
+        {
+            ArgumentNullException.ThrowIfNull(instance, nameof(instance));
+
+            var tableName = GetTableName<T>();
+            var keyColumnName = GetKeyColumnName<T>();
+            var sql = $"DELETE FROM {tableName} WHERE `{keyColumnName}` = @key";
+
+            try
+            {
+                await using MySqlCommand command = new(sql, _con);
+                command.Transaction = _currentTransaction;
+                var key = typeof(T).GetProperty(GetPropertyName<T>(keyColumnName)!)?.GetValue(instance)
+                    ?? throw new ArgumentException("Key is null.");
+                command.Parameters.AddWithValue("key", key);
+                return await command.ExecuteNonQueryAsync();
+            }
+            catch (Exception ex) when (ex is not ArgumentException && ex is not InvalidOperationException && ex is not ArgumentNullException)
+            {
+                throw DatabaseErrorHelper.CreateException<T>("HardDeleteAsync", sql, instance, ex);
+            }
+        }
+
+        public int HardDelete<T>(T instance) => HardDeleteAsync(instance).Result;
+
         public async Task<int> UpdateAsync<T>(T instance)
         {
             ArgumentNullException.ThrowIfNull(instance, nameof(instance));
 
             var tableName = GetTableName<T>();
             var keyColumnName = GetKeyColumnName<T>();
-            var sql = $"UPDATE {tableName} SET ";
-            sql = typeof(T).GetProperties()
-                .Where(property => property.GetCustomAttribute<IgnoreAttribute>() == null && property.GetCustomAttribute<SerialAttribute>() == null)
-                .Aggregate(sql, (current, property) => current + $"`{GetColumnName<T>(property)}` = @{property.Name},");
-            sql = sql[..^1] + $" WHERE `{keyColumnName}` = @{keyColumnName}";
+            var updateProperties = typeof(T).GetProperties()
+                .Where(p => p.GetCustomAttribute<IgnoreAttribute>() == null && p.GetCustomAttribute<SerialAttribute>() == null)
+                .ToList();
+
+            var setClause = string.Join(",", updateProperties.Select(p => $"`{GetColumnName<T>(p)}` = @{p.Name}"));
+            var sql = $"UPDATE {tableName} SET {setClause} WHERE `{keyColumnName}` = @{keyColumnName}";
 
             try
             {
                 await using MySqlCommand command = new(sql, _con);
                 command.Transaction = _currentTransaction;
-                foreach (var property in typeof(T).GetProperties())
-                {
-                    if (property.GetCustomAttribute<IgnoreAttribute>() != null ||
-                        property.GetCustomAttribute<SerialAttribute>() != null)
-                    {
-                        continue;
-                    }
-
-                    var propertyValue = property.GetValue(instance);
-                    var foreignKey = property.GetCustomAttribute<ForeignKeyAttribute>();
-                    if (foreignKey is { Type: not null } && foreignKey.Type != property.PropertyType)
-                    {
-                        if (propertyValue == null) continue;
-                        // 外部キーの場合は値を変換する
-                        command.Parameters.AddWithValue(property.Name, GetForeignKeyData(propertyValue, foreignKey.Type));
-                    }
-                    else
-                    {
-                        // nullの場合はDBNull.Valueを使用する
-                        if (propertyValue == null)
-                        {
-                            command.Parameters.AddWithValue(property.Name, DBNull.Value);
-                        }
-                        // JSON型の場合はJSONシリアライズ (MySQLではJSON型にマッピング)
-                        else if (property.GetCustomAttribute<JsonAttribute>() != null)
-                        {
-                            var json = JsonSerializer.Serialize(propertyValue);
-                            command.Parameters.AddWithValue(property.Name, json);
-                        }
-                        // Enumの場合は文字列名に変換（MySQL ENUM型対応）
-                        else if (property.PropertyType.IsEnum)
-                        {
-                            command.Parameters.AddWithValue(property.Name, propertyValue.ToString()!);
-                        }
-                        // List<T>の場合はJSON文字列に変換
-                        else if (propertyValue is IEnumerable enumerable && property.PropertyType.IsGenericType)
-                        {
-                            var elementType = property.PropertyType.GetGenericArguments()[0];
-                            if (elementType == typeof(string))
-                            {
-                                command.Parameters.AddWithValue(property.Name, System.Text.Json.JsonSerializer.Serialize((IEnumerable<string>)propertyValue));
-                            }
-                            else
-                            {
-                                command.Parameters.AddWithValue(property.Name, propertyValue);
-                            }
-                        }
-                        else
-                        {
-                            command.Parameters.AddWithValue(property.Name, propertyValue);
-                        }
-                    }
-                }
-                command.Parameters.AddWithValue(keyColumnName, typeof(T).GetProperty(GetPropertyName<T>(keyColumnName))?.GetValue(instance)!);
+                foreach (var property in updateProperties)
+                    AddPropertyParameter(command, property.Name, property, property.GetValue(instance));
+                var keyValue = typeof(T).GetProperty(GetPropertyName<T>(keyColumnName)!)?.GetValue(instance)!;
+                command.Parameters.AddWithValue(keyColumnName, keyValue);
                 return await command.ExecuteNonQueryAsync();
             }
             catch (Exception ex) when (ex is not ArgumentException && ex is not InvalidOperationException && ex is not ArgumentNullException)
@@ -557,92 +593,159 @@ namespace ShuitNet.ORM.MySQL
 
         public async Task<int> InsertAsync<T>(T instance)
         {
-            if (instance == null)
-                throw new ArgumentNullException(nameof(instance));
+            if (instance == null) throw new ArgumentNullException(nameof(instance));
 
             var tableName = GetTableName<T>();
-            var sql = $"INSERT INTO {tableName} (";
-            var values = "VALUES (";
+            var properties = typeof(T).GetProperties()
+                .Where(p => p.GetCustomAttribute<IgnoreAttribute>() == null &&
+                            p.GetCustomAttribute<SerialAttribute>() == null &&
+                            p.GetValue(instance) != null)
+                .ToList();
+
+            var columns = string.Join(",", properties.Select(p => $"`{GetColumnName<T>(p)}`"));
+            var values = string.Join(",", properties.Select(p => $"@{p.Name}"));
+            var sql = $"INSERT INTO {tableName} ({columns}) VALUES ({values})";
 
             try
             {
-                foreach (var property in typeof(T).GetProperties())
-                {
-                    // IgnoreAttribute SerialAttributeが付与されている場合は無視する
-                    if (property.GetCustomAttribute<IgnoreAttribute>() != null ||
-                        property.GetCustomAttribute<SerialAttribute>() != null)
-                    {
-                        continue;
-                    }
-
-                    if (property.GetValue(instance) == null) // nullの場合は無視する
-                        continue;
-
-                    sql += $"`{GetColumnName<T>(property)}`,";
-                    values += $"@{property.Name},";
-                }
-                sql = sql[..^1] + ") ";
-                values = values[..^1] + ")";
-                sql += values;
                 await using MySqlCommand command = new(sql, _con);
                 command.Transaction = _currentTransaction;
-                foreach (var property in typeof(T).GetProperties())
-                {
-                    if (property.GetCustomAttribute<IgnoreAttribute>() != null ||
-                        property.GetCustomAttribute<SerialAttribute>() != null)
-                        continue;
-
-                    var propertyValue = property.GetValue(instance);
-                    if (propertyValue == null) continue; // nullの場合は無視する
-
-                    var foreignKey = property.GetCustomAttribute<ForeignKeyAttribute>();
-                    if (foreignKey is { Type: not null } && foreignKey.Type != property.PropertyType)
-                    {
-                        // 外部キーの場合は値を変換する
-                        command.Parameters.AddWithValue(property.Name, GetForeignKeyData(propertyValue, foreignKey.Type));
-                    }
-                    else
-                    {
-                        // JSON型の場合はJSONシリアライズ (MySQLではJSON型にマッピング)
-                        if (property.GetCustomAttribute<JsonAttribute>() != null)
-                        {
-                            var json = JsonSerializer.Serialize(propertyValue);
-                            command.Parameters.AddWithValue(property.Name, json);
-                        }
-                        // Enumの場合は文字列名に変換（MySQL ENUM型対応）
-                        else if (property.PropertyType.IsEnum)
-                        {
-                            command.Parameters.AddWithValue(property.Name, propertyValue.ToString()!);
-                        }
-                        // List<T>の場合は配列に変換またはJSON文字列に変換
-                        else if (propertyValue is IEnumerable enumerable && property.PropertyType.IsGenericType)
-                        {
-                            var elementType = property.PropertyType.GetGenericArguments()[0];
-                            if (elementType == typeof(string))
-                            {
-                                // MySQLの場合はJSON文字列として保存
-                                command.Parameters.AddWithValue(property.Name, System.Text.Json.JsonSerializer.Serialize((IEnumerable<string>)propertyValue));
-                            }
-                            else
-                            {
-                                command.Parameters.AddWithValue(property.Name, propertyValue);
-                            }
-                        }
-                        else
-                        {
-                            command.Parameters.AddWithValue(property.Name, propertyValue);
-                        }
-                    }
-                }
+                foreach (var property in properties)
+                    AddPropertyParameter(command, property.Name, property, property.GetValue(instance));
                 return await command.ExecuteNonQueryAsync();
             }
-            catch (Exception ex) when (ex is not ArgumentNullException)
+            catch (Exception ex) when (ex is not ArgumentException && ex is not InvalidOperationException && ex is not ArgumentNullException)
             {
                 throw DatabaseErrorHelper.CreateException("InsertAsync", sql, instance, ex);
             }
         }
 
         public int Insert<T>(T instance) => InsertAsync(instance).Result;
+
+        public async Task<int> InsertBulkAsync<T>(IEnumerable<T> instances)
+        {
+            var list = instances.ToList();
+            if (list.Count == 0) return 0;
+
+            var tableName = GetTableName<T>();
+            var eligibleProperties = typeof(T).GetProperties()
+                .Where(p => p.GetCustomAttribute<IgnoreAttribute>() == null && p.GetCustomAttribute<SerialAttribute>() == null)
+                .ToList();
+
+            var columns = string.Join(",", eligibleProperties.Select(p => $"`{GetColumnName<T>(p)}`"));
+            var valueRows = list.Select((_, i) =>
+                "(" + string.Join(",", eligibleProperties.Select(p => $"@p{i}_{p.Name}")) + ")"
+            );
+            var sql = $"INSERT INTO {tableName} ({columns}) VALUES {string.Join(",", valueRows)}";
+
+            try
+            {
+                await using MySqlCommand command = new(sql, _con);
+                command.Transaction = _currentTransaction;
+
+                for (int i = 0; i < list.Count; i++)
+                {
+                    var item = list[i];
+                    foreach (var property in eligibleProperties)
+                        AddPropertyParameter(command, $"p{i}_{property.Name}", property, property.GetValue(item));
+                }
+
+                return await command.ExecuteNonQueryAsync();
+            }
+            catch (Exception ex) when (ex is not ArgumentException && ex is not InvalidOperationException && ex is not ArgumentNullException)
+            {
+                throw DatabaseErrorHelper.CreateException("InsertBulkAsync", sql, null, ex);
+            }
+        }
+
+        public int InsertBulk<T>(IEnumerable<T> instances) => InsertBulkAsync(instances).Result;
+
+        public async Task<int> UpsertAsync<T>(T instance)
+        {
+            ArgumentNullException.ThrowIfNull(instance, nameof(instance));
+
+            var tableName = GetTableName<T>();
+            var keyColumnName = GetKeyColumnName<T>();
+            var eligibleProperties = typeof(T).GetProperties()
+                .Where(p => p.GetCustomAttribute<IgnoreAttribute>() == null && p.GetCustomAttribute<SerialAttribute>() == null && p.GetValue(instance) != null)
+                .ToList();
+
+            var columns = string.Join(",", eligibleProperties.Select(p => $"`{GetColumnName<T>(p)}`"));
+            var values = string.Join(",", eligibleProperties.Select(p => $"@{p.Name}"));
+            var updateSet = string.Join(",", eligibleProperties
+                .Where(p => GetColumnName<T>(p) != keyColumnName)
+                .Select(p => $"`{GetColumnName<T>(p)}` = VALUES(`{GetColumnName<T>(p)}`)"));
+
+            var sql = $"INSERT INTO {tableName} ({columns}) VALUES ({values}) ON DUPLICATE KEY UPDATE {updateSet}";
+
+            try
+            {
+                await using MySqlCommand command = new(sql, _con);
+                command.Transaction = _currentTransaction;
+
+                foreach (var property in eligibleProperties)
+                    AddPropertyParameter(command, property.Name, property, property.GetValue(instance));
+
+                return await command.ExecuteNonQueryAsync();
+            }
+            catch (Exception ex) when (ex is not ArgumentException && ex is not InvalidOperationException && ex is not ArgumentNullException)
+            {
+                throw DatabaseErrorHelper.CreateException<T>("UpsertAsync", sql, instance, ex);
+            }
+        }
+
+        public int Upsert<T>(T instance) => UpsertAsync(instance).Result;
+
+        public async Task<T> InsertAndGetAsync<T>(T instance)
+        {
+            ArgumentNullException.ThrowIfNull(instance, nameof(instance));
+
+            var tableName = GetTableName<T>();
+            var properties = typeof(T).GetProperties()
+                .Where(p => p.GetCustomAttribute<IgnoreAttribute>() == null &&
+                            p.GetCustomAttribute<SerialAttribute>() == null &&
+                            p.GetValue(instance) != null)
+                .ToList();
+
+            var columns = string.Join(",", properties.Select(p => $"`{GetColumnName<T>(p)}`"));
+            var values = string.Join(",", properties.Select(p => $"@{p.Name}"));
+            var sql = $"INSERT INTO {tableName} ({columns}) VALUES ({values})";
+
+            try
+            {
+                await using MySqlCommand command = new(sql, _con);
+                command.Transaction = _currentTransaction;
+                foreach (var property in properties)
+                    AddPropertyParameter(command, property.Name, property, property.GetValue(instance));
+
+                await command.ExecuteNonQueryAsync();
+
+                var serialProperty = typeof(T).GetProperties()
+                    .FirstOrDefault(p => p.GetCustomAttribute<SerialAttribute>() != null);
+
+                if (serialProperty != null)
+                {
+                    await using MySqlCommand idCmd = new("SELECT LAST_INSERT_ID()", _con);
+                    idCmd.Transaction = _currentTransaction;
+                    var lastId = await idCmd.ExecuteScalarAsync();
+                    return await GetAsync<T>(Convert.ToInt64(lastId));
+                }
+                else
+                {
+                    var keyValue = typeof(T).GetProperties()
+                        .Where(p => p.GetCustomAttribute<KeyAttribute>() != null)
+                        .Select(p => p.GetValue(instance))
+                        .FirstOrDefault() ?? throw new InvalidOperationException("Could not determine key value.");
+                    return await GetAsync<T>(keyValue);
+                }
+            }
+            catch (Exception ex) when (ex is not ArgumentException && ex is not InvalidOperationException && ex is not ArgumentNullException)
+            {
+                throw DatabaseErrorHelper.CreateException<T>("InsertAndGetAsync", sql, instance, ex);
+            }
+        }
+
+        public T InsertAndGet<T>(T instance) => InsertAndGetAsync(instance).Result;
 
         public async Task<IEnumerable<T>> QueryAsync<T>(string sql, object? parameter = null)
         {
@@ -674,17 +777,13 @@ namespace ShuitNet.ORM.MySQL
                 List<T> list = [];
                 while (await reader.ReadAsync())
                 {
-                    var instance = Activator.CreateInstance<T>(); // デフォルトコンストラクタを呼び出す
-                    for (var i = 0; i < reader.FieldCount; i++)
+                    if (IsScalarType(typeof(T)))
                     {
-                        string fieldName = reader.GetName(i);
-                        // カラム名からプロパティ名を取得
-                        var property = typeof(T).GetProperty(GetPropertyName<T>(fieldName))
-                            ?? throw new InvalidOperationException($"No property matching {fieldName} was found.");
-                        var value = reader.GetValue(i);
-                        SetValue(property, ref instance, value);
+                        var raw = reader.GetValue(0);
+                        list.Add(raw is DBNull ? default(T)! : (T)Convert.ChangeType(raw, typeof(T)));
+                        continue;
                     }
-                    list.Add(instance);
+                    list.Add(MapRow<T>(reader));
                 }
                 return list;
             }
@@ -724,19 +823,12 @@ namespace ShuitNet.ORM.MySQL
 
                 await using var reader = await command.ExecuteReaderAsync();
                 if (!await reader.ReadAsync()) throw new InvalidOperationException("Sequence contains no elements.");
+                if (IsScalarType(typeof(T)))
                 {
-                    var instance = Activator.CreateInstance<T>(); // デフォルトコンストラクタを呼び出す
-                    for (var i = 0; i < reader.FieldCount; i++)
-                    {
-                        string fieldName = reader.GetName(i);
-                        // カラム名からプロパティ名を取得
-                        var property = typeof(T).GetProperty(GetPropertyName<T>(fieldName))
-                            ?? throw new InvalidOperationException($"No property matching {fieldName} was found.");
-                        var value = reader.GetValue(i);
-                        SetValue(property, ref instance, value);
-                    }
-                    return instance;
+                    var raw = reader.GetValue(0);
+                    return raw is DBNull ? default(T)! : (T)Convert.ChangeType(raw, typeof(T));
                 }
+                return MapRow<T>(reader);
             }
             catch (Exception ex) when (ex is not ArgumentException && ex is not InvalidOperationException && ex is not ArgumentNullException)
             {
@@ -881,7 +973,7 @@ namespace ShuitNet.ORM.MySQL
         /// <param name="columnName"></param>
         /// <returns></returns>
         /// <exception cref="ArgumentException"></exception>
-        private static string GetPropertyName<T>(string columnName)
+        private static string? GetPropertyName<T>(string columnName)
         {
             var type = typeof(T);
             foreach (var property in type.GetProperties())
@@ -922,221 +1014,60 @@ namespace ShuitNet.ORM.MySQL
                         return property.Name;
                 }
             }
-            throw new ArgumentException($"No property matching {columnName} was found.");
+            // Case-insensitive fallback
+            var fallback = type.GetProperties().FirstOrDefault(p =>
+                p.GetCustomAttribute<IgnoreAttribute>() == null &&
+                string.Equals(p.GetCustomAttribute<NameAttribute>()?.Name ?? p.Name, columnName, StringComparison.OrdinalIgnoreCase));
+            return fallback?.Name;
         }
 
-        private static object SetForeignKeyData(PropertyInfo info, object value)
+        private static void AddPropertyParameter(MySqlCommand command, string paramName, PropertyInfo property, object? value)
         {
-            var type = info.PropertyType;
-            #region if
-            if (type.IsEnum)
-                return value is string ? Enum.Parse(type, value.ToString()!) : Enum.ToObject(type, value);
-            else if (type == typeof(string))
+            if (value == null)
             {
-                return value.ToString()!;
+                command.Parameters.AddWithValue(paramName, DBNull.Value);
+                return;
             }
-            else if (type == typeof(int))
+            var foreignKey = property.GetCustomAttribute<ForeignKeyAttribute>();
+            if (foreignKey is { Type: not null } && foreignKey.Type != property.PropertyType)
             {
-                return Convert.ToInt32(value);
+                command.Parameters.AddWithValue(paramName, ForeignKeyConverter.GetData(value, foreignKey.Type));
+                return;
             }
-            else if (type == typeof(long))
+            if (property.GetCustomAttribute<JsonAttribute>() != null)
             {
-                return Convert.ToInt64(value);
+                command.Parameters.AddWithValue(paramName, JsonSerializer.Serialize(value));
+                return;
             }
-            else if (type == typeof(short))
+            if (property.PropertyType.IsEnum)
             {
-                return Convert.ToInt16(value);
+                command.Parameters.AddWithValue(paramName, value.ToString()!);
+                return;
             }
-            else if (type == typeof(byte))
+            if (value is IEnumerable && property.PropertyType.IsGenericType)
             {
-                return Convert.ToByte(value);
+                var elementType = property.PropertyType.GetGenericArguments()[0];
+                command.Parameters.AddWithValue(paramName, elementType == typeof(string)
+                    ? JsonSerializer.Serialize((IEnumerable<string>)value)
+                    : (object)value);
+                return;
             }
-            else if (type == typeof(bool))
-            {
-                return Convert.ToBoolean(value);
-            }
-            else if (type == typeof(DateTime))
-            {
-                return Convert.ToDateTime(value);
-            }
-            else if (type == typeof(DateTimeOffset))
-            {
-                return DateTimeOffset.Parse(value.ToString()!);
-            }
-            else if (type == typeof(decimal))
-            {
-                return Convert.ToDecimal(value);
-            }
-            else if (type == typeof(double))
-            {
-                return Convert.ToDouble(value);
-            }
-            else if (type == typeof(float))
-            {
-                return Convert.ToSingle(value);
-            }
-            else if (type == typeof(Guid))
-            {
-                return Guid.Parse(value.ToString()!);
-            }
-            else if (type == typeof(char))
-            {
-                return Convert.ToChar(value);
-            }
-            else if (type == typeof(byte[]))
-            {
-                return (byte[])value;
-            }
-            else if (type == typeof(char[]))
-            {
-                return (char[])value;
-            }
-            else if (type == typeof(TimeSpan))
-            {
-                return TimeSpan.Parse(value.ToString()!);
-            }
-            else if (type == typeof(uint))
-            {
-                return Convert.ToUInt32(value);
-            }
-            else if (type == typeof(ulong))
-            {
-                return Convert.ToUInt64(value);
-            }
-            else if (type == typeof(ushort))
-            {
-                return Convert.ToUInt16(value);
-            }
-            else if (type == typeof(sbyte))
-            {
-                return Convert.ToSByte(value);
-            }
-            else if (type == typeof(object))
-            {
-                return value;
-            }
-            else if (type == typeof(IEnumerable))
-            {
-                return value;
-            }
-            #endregion
-            var instance = Activator.CreateInstance(type);
-            foreach (var property in type.GetProperties())
-            {
-                if (property.GetCustomAttribute<KeyAttribute>() != null)
-                    property.SetValue(instance, value);
-            }
-            return instance!;
+            AddParameterWithProperType(command, paramName, value);
         }
 
-        private static object GetForeignKeyData(object instance, Type convertTo)
+        private static T MapRow<T>(System.Data.Common.DbDataReader reader)
         {
-            var type = instance.GetType();
-            if (type.IsEnum)
+            var instance = Activator.CreateInstance<T>();
+            for (var i = 0; i < reader.FieldCount; i++)
             {
-                if (convertTo == typeof(string))
-                    return instance?.ToString()!;
-                else if (convertTo == typeof(int))
-                    return (int)instance;
-                else if (convertTo == typeof(long))
-                    return (long)instance;
-                else if (convertTo == typeof(short))
-                    return (short)instance;
-                else if (convertTo == typeof(byte))
-                    return (byte)instance;
-                else if (convertTo == typeof(sbyte))
-                    return (sbyte)instance;
-                else if (convertTo == typeof(uint))
-                    return (uint)instance;
-                else if (convertTo == typeof(ulong))
-                    return (ulong)instance;
-                else if (convertTo == typeof(ushort))
-                    return (ushort)instance;
+                var fieldName = reader.GetName(i);
+                var propertyName = GetPropertyName<T>(fieldName);
+                if (propertyName == null) continue;
+                var property = typeof(T).GetProperty(propertyName);
+                if (property == null) continue;
+                SetValue(property, ref instance, reader.GetValue(i));
             }
-            foreach (var property in type.GetProperties())
-            {
-                var value = property.GetValue(instance);
-                if (property.GetCustomAttribute<KeyAttribute>() == null) continue;
-                if (convertTo == typeof(string))
-                    return value?.ToString()!;
-                else if (convertTo == typeof(int))
-                {
-                    return Convert.ToInt32(value);
-                }
-                else if (convertTo == typeof(long))
-                {
-                    return Convert.ToInt64(value);
-                }
-                else if (convertTo == typeof(short))
-                {
-                    return Convert.ToInt16(value);
-                }
-                else if (convertTo == typeof(byte))
-                {
-                    return Convert.ToByte(value);
-                }
-                else if (convertTo == typeof(bool))
-                {
-                    return Convert.ToBoolean(value);
-                }
-                else if (convertTo == typeof(DateTime))
-                {
-                    return Convert.ToDateTime(value);
-                }
-                else if (convertTo == typeof(DateTimeOffset))
-                {
-                    return DateTimeOffset.Parse(property.GetValue(instance)!.ToString()!).ToString()!;
-                }
-                else if (convertTo == typeof(decimal))
-                {
-                    return Convert.ToDecimal(value);
-                }
-                else if (convertTo == typeof(double))
-                {
-                    return Convert.ToDouble(value);
-                }
-                else if (convertTo == typeof(float))
-                {
-                    return Convert.ToSingle(value);
-                }
-                else if (convertTo == typeof(Guid))
-                {
-                    return Guid.Parse(value?.ToString()!);
-                }
-                else if (convertTo == typeof(char))
-                {
-                    return Convert.ToChar(value);
-                }
-                else if (convertTo == typeof(byte[]))
-                {
-                    return Convert.ToBase64String((byte[])value!)!;
-                }
-                else if (convertTo == typeof(char[]))
-                {
-                    return new string((char[])value!)!;
-                }
-                else if (convertTo == typeof(TimeSpan))
-                {
-                    return TimeSpan.Parse(value?.ToString()!).ToString()!;
-                }
-                else if (convertTo == typeof(uint))
-                {
-                    return Convert.ToUInt32(value);
-                }
-                else if (convertTo == typeof(ulong))
-                {
-                    return Convert.ToUInt64(value);
-                }
-                else if (convertTo == typeof(ushort))
-                {
-                    return Convert.ToUInt16(value);
-                }
-                else
-                {
-                    return value!.ToString()!;
-                }
-            }
-            throw new ArgumentException("KeyAttribute not found.");
+            return instance;
         }
 
         /// <summary>
@@ -1290,37 +1221,36 @@ namespace ShuitNet.ORM.MySQL
             }
         }
 
-        private static string ConvertToCamelCase(string pascalCaseStr)
+        private static bool IsScalarType(Type type)
         {
-            pascalCaseStr = pascalCaseStr[..1].ToLower() + pascalCaseStr[1..];
-            return pascalCaseStr;
+            return type == typeof(string)
+                || type.IsPrimitive
+                || type == typeof(decimal)
+                || type == typeof(DateTime)
+                || type == typeof(DateTimeOffset)
+                || type == typeof(Guid)
+                || type == typeof(TimeSpan);
         }
 
-        private static string ConvertToSnakeCase(string pascalCaseStr)
+        private static PropertyInfo? GetSoftDeleteProperty<T>()
         {
-            var head = pascalCaseStr[..1].ToLower();
-            var body = pascalCaseStr[1..];
-            const string alphabet = "ABCDEFGHIZKLMNOPQRSTUVWXYZ";
-            foreach (var c in alphabet)
-            {
-                if (pascalCaseStr.Contains(c))
-                    body = body.Replace(c.ToString(), $"_{char.ToLower(c)}");
-            }
-            return $"{head}{body}";
+            return typeof(T).GetProperties()
+                .FirstOrDefault(p => p.GetCustomAttribute<SoftDeleteAttribute>() != null);
         }
 
-        private static string ConvertToKebabCase(string pascalCaseStr)
+        private static string? BuildSoftDeleteFilter<T>()
         {
-            string head = pascalCaseStr[..1].ToLower();
-            string body = pascalCaseStr[1..];
-            const string alphabet = "ABCDEFGHIZKLMNOPQRSTUVWXYZ";
-            foreach (char c in alphabet)
-            {
-                if (pascalCaseStr.Contains(c))
-                    body = body.Replace(c.ToString(), $"-{char.ToLower(c)}");
-            }
-            return $"{head}{body}";
+            var prop = GetSoftDeleteProperty<T>();
+            if (prop == null) return null;
+            var col = GetColumnName<T>(prop);
+            return (prop.PropertyType == typeof(bool) || prop.PropertyType == typeof(bool?))
+                ? $"`{col}` = FALSE"
+                : $"`{col}` IS NULL";
         }
+
+        private static string ConvertToCamelCase(string pascalCaseStr) => NamingConverter.ToCamelCase(pascalCaseStr);
+        private static string ConvertToSnakeCase(string pascalCaseStr) => NamingConverter.ToSnakeCase(pascalCaseStr);
+        private static string ConvertToKebabCase(string pascalCaseStr) => NamingConverter.ToKebabCase(pascalCaseStr);
 
         private static void SetValue<T>(PropertyInfo property, ref T instance, object value)
         {
@@ -1330,11 +1260,9 @@ namespace ShuitNet.ORM.MySQL
             {
                 var foreignKey = property.GetCustomAttribute<ForeignKeyAttribute>()!;
                 if (foreignKey.Type != null && foreignKey.Type != property.PropertyType)
-                    property.SetValue(instance, SetForeignKeyData(property, value));
+                    property.SetValue(instance, ForeignKeyConverter.SetData(property, value));
                 else
-                {
                     property.SetValue(instance, value);
-                }
             }
             else if (property.GetCustomAttribute<MaskAttribute>() != null)
             {
@@ -1361,8 +1289,9 @@ namespace ShuitNet.ORM.MySQL
                 else if (property.GetCustomAttribute<JsonAttribute>() != null)
                 {
                     var jsonString = value.ToString()!;
-                    var deserializedValue = JsonSerializer.Deserialize(jsonString, property.PropertyType);
-                    property.SetValue(instance, deserializedValue);
+                    property.SetValue(instance, property.PropertyType == typeof(string)
+                        ? jsonString
+                        : JsonSerializer.Deserialize(jsonString, property.PropertyType));
                 }
                 // Enumの場合は文字列からEnumに変換（MySQL ENUM型対応）
                 else if (property.PropertyType.IsEnum)

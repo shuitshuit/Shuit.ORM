@@ -30,6 +30,7 @@
   - [MaskAttribute](#maskattribute)
   - [JsonAttribute](#jsonattribute)
   - [JsonbAttribute](#jsonbattribute)
+  - [SoftDeleteAttribute](#softdeleteattribute)
 - [命名規則](#命名規則)
 - [エラーハンドリング](#エラーハンドリング)
   - [環境別のエラー表示](#環境別のエラー表示)
@@ -58,6 +59,8 @@ ShuitNet.ORMは、.NET環境でPostgreSQLとMySQLデータベースを簡単に�
 - **複数データベース対応**: PostgreSQLとMySQLをサポート
 - **豊富な型サポート**: Guid, DateTime, DateTimeOffset, byte[], TimeSpan, bool, decimal, JSON/JSONBなどの型を明示的にサポート
 - **型の自動変換**: Guid ⟷ string の相互変換、複雑な型のJSON自動変換をサポート
+- **ソフトデリート**: bool フラグ方式と DateTime タイムスタンプ方式の両方をサポート
+- **一括操作**: バルクインサート・Upsert・挿入後即取得をサポート
 
 ## インストール
 
@@ -206,11 +209,38 @@ await connection.UpdateAsync(user);
 
 #### データの削除
 ```csharp
-// プライマリキーで削除
+// プライマリキーで削除（ソフトデリート対応: [SoftDelete]属性があれば論理削除）
 await connection.DeleteAsync<User>(1);
 
 // インスタンスで削除
 await connection.DeleteAsync(user);
+
+// 物理削除（[SoftDelete]属性があっても強制的に行を削除）
+await connection.HardDeleteAsync<User>(1);
+await connection.HardDeleteAsync(user);
+```
+
+#### バルク操作
+```csharp
+// 一括挿入
+var users = new List<User> { user1, user2, user3 };
+await connection.InsertBulkAsync(users);
+
+// Upsert（存在すれば更新、なければ挿入）
+await connection.UpsertAsync(user);
+
+// 挿入してその行を返す（Serial/Auto Incrementのキー値も反映済み）
+var inserted = await connection.InsertAndGetAsync(user);
+Console.WriteLine(inserted.Id); // DB採番後のID
+```
+
+#### ソフトデリートされたレコードも含めて取得
+```csharp
+// 削除済みも含めて全件取得
+var allUsers = await connection.GetAllWithDeletedAsync<User>();
+
+// 削除済みも含めて条件付き取得
+var allFiltered = await connection.GetAllWithDeletedAsync<User>(u => u.Name == "John");
 ```
 
 ### カスタムクエリ
@@ -355,6 +385,41 @@ public List<Address> Addresses { get; set; }
 public CustomObject Data { get; set; }
 ```
 
+### SoftDeleteAttribute
+ソフトデリート（論理削除）カラムを指定します。`DeleteAsync` 呼び出し時に物理削除ではなくこのカラムを更新します。`GetAsync`・`GetAllAsync` などの取得系メソッドでは自動的に削除済みレコードを除外します。
+
+**bool / bool? 型（フラグ方式）**: `false` = 有効、`true` = 削除済み
+
+```csharp
+public class User
+{
+    [Key]
+    public int Id { get; set; }
+
+    public string Name { get; set; }
+
+    [SoftDelete]
+    public bool IsDeleted { get; set; }
+}
+```
+
+**DateTime / DateTimeOffset 型（タイムスタンプ方式）**: `null` = 有効、非null = 削除日時
+
+```csharp
+public class User
+{
+    [Key]
+    public int Id { get; set; }
+
+    public string Name { get; set; }
+
+    [SoftDelete]
+    public DateTime? DeletedAt { get; set; }
+}
+```
+
+物理削除が必要な場合は `HardDeleteAsync` を使用してください。
+
 ## 命名規則
 
 デフォルトでは`CamelCase`が使用されますが、以下のように変更できます：
@@ -491,6 +556,17 @@ catch (DatabaseException ex)
 shuit (shuit.net)
 
 ## バージョン
+
+1.5.0 - ソフトデリート・一括操作・内部リファクタリング
+- `[SoftDelete]` 属性追加（bool フラグ方式 / DateTime タイムスタンプ方式）
+- `InsertBulkAsync` / `UpsertAsync` / `InsertAndGetAsync` 追加
+- `HardDeleteAsync` / `GetAllWithDeletedAsync` 追加
+- `ForeignKeyConverter`・`NamingConverter` をコア共有クラスとして抽出
+- `AddPropertyParameter`・`MapRow<T>` ヘルパー導入によるコード重複解消
+- `GetPropertyName` のケースインセンシティブフォールバック追加
+- DBに存在しないプロパティへのマッピングをスキップ（例外から無視へ変更）
+- `[Json]`/`[Jsonb]` 属性付き `string` 型プロパティのデシリアライズ修正
+- LINQ `GetEnumerator()` の `InvalidCastException` 修正
 
 1.4.0 - エラーハンドリング機能を追加
 - 環境に応じたエラー表示（Development/Production）
