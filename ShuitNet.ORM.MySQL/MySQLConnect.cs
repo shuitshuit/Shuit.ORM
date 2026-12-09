@@ -1388,8 +1388,8 @@ namespace ShuitNet.ORM.MySQL
 
         /// <summary>
         /// Adds a command parameter for <paramref name="property"/>, applying attribute-driven
-        /// conversions first: <see cref="ForeignKeyAttribute"/> conversion, <see cref="JsonAttribute"/>
-        /// serialization, enum-to-string conversion, and <see cref="string"/>-list JSON serialization,
+        /// conversions first: <see cref="ForeignKeyAttribute"/> conversion, <see cref="JsonAttribute"/>/<see cref="JsonbAttribute"/>
+        /// JSON conversion (see <see cref="ToJsonText(PropertyInfo, object)"/>), enum-to-string conversion, and <see cref="string"/>-list JSON serialization,
         /// falling back to <see cref="AddParameterWithProperType"/> otherwise.
         /// </summary>
         private static void AddPropertyParameter(MySqlCommand command, string paramName, PropertyInfo property, object? value)
@@ -1405,9 +1405,9 @@ namespace ShuitNet.ORM.MySQL
                 command.Parameters.AddWithValue(paramName, ForeignKeyConverter.GetData(value, foreignKey.Type));
                 return;
             }
-            if (property.GetCustomAttribute<JsonAttribute>() != null)
+            if (IsJsonProperty(property))
             {
-                command.Parameters.AddWithValue(paramName, JsonSerializer.Serialize(value));
+                command.Parameters.AddWithValue(paramName, ToJsonText(property, value));
                 return;
             }
             if (property.PropertyType.IsEnum)
@@ -1424,6 +1424,46 @@ namespace ShuitNet.ORM.MySQL
                 return;
             }
             AddParameterWithProperType(command, paramName, value);
+        }
+
+        /// <summary>
+        /// True if the property is mapped to a JSON column. MySQL has no <c>jsonb</c> type, so
+        /// <see cref="JsonbAttribute"/> is treated the same as <see cref="JsonAttribute"/>.
+        /// </summary>
+        private static bool IsJsonProperty(PropertyInfo property) =>
+            property.GetCustomAttribute<JsonAttribute>() != null || property.GetCustomAttribute<JsonbAttribute>() != null;
+
+        /// <summary>
+        /// Converts a <see cref="JsonAttribute"/>/<see cref="JsonbAttribute"/> property value to the JSON text
+        /// sent to MySQL; the write-side counterpart of the read path in <see cref="SetValue{T}"/>, which returns
+        /// the column text as-is for <see cref="string"/> properties.
+        /// <list type="bullet">
+        /// <item>Property declared as <see cref="string"/>: the value is JSON text and is passed through unchanged
+        /// (not serialized again). It must be valid JSON, otherwise an <see cref="ArgumentException"/> naming the
+        /// property is thrown before the query is sent.</item>
+        /// <item>Any other declared type (including <see cref="object"/>, even when the runtime value is a string):
+        /// serialized with <see cref="JsonSerializer"/>. For <see cref="object"/> a string value is stored as a JSON
+        /// string and reads back as a <see cref="JsonElement"/>.</item>
+        /// </list>
+        /// </summary>
+        private static string ToJsonText(PropertyInfo property, object value)
+        {
+            if (property.PropertyType != typeof(string))
+            {
+                return JsonSerializer.Serialize(value);
+            }
+            var text = (string)value;
+            try
+            {
+                using var _ = JsonDocument.Parse(text);
+            }
+            catch (JsonException ex)
+            {
+                throw new ArgumentException(
+                    $"Property '{property.DeclaringType?.Name}.{property.Name}' is a string with [Json]/[Jsonb] and must contain valid JSON text: {ex.Message}",
+                    property.Name, ex);
+            }
+            return text;
         }
 
         /// <summary>
@@ -1685,7 +1725,7 @@ namespace ShuitNet.ORM.MySQL
                     property.SetValue(instance, null);
                 }
                 // JSON型の場合はJSONデシリアライズ (MySQLではJSON型から読み取り)
-                else if (property.GetCustomAttribute<JsonAttribute>() != null)
+                else if (IsJsonProperty(property))
                 {
                     var jsonString = value.ToString()!;
                     property.SetValue(instance, property.PropertyType == typeof(string)

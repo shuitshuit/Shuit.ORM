@@ -1337,8 +1337,9 @@ namespace ShuitNet.ORM.PostgreSQL
         /// <summary>
         /// Adds a command parameter for a mapped property, applying attribute-driven conversions:
         /// <see cref="ForeignKeyAttribute"/> converts the value via <see cref="ForeignKeyConverter"/>,
-        /// <see cref="JsonbAttribute"/>/<see cref="JsonAttribute"/> serialize the value to JSON (as
-        /// <c>jsonb</c>/<c>json</c> respectively), enum properties are stored as their string name, and
+        /// <see cref="JsonbAttribute"/>/<see cref="JsonAttribute"/> write the value as <c>jsonb</c>/<c>json</c>
+        /// (serialized to JSON, except <see cref="string"/> properties which are treated as JSON text; see
+        /// <see cref="ToJsonText(PropertyInfo, object)"/>), enum properties are stored as their string name, and
         /// generic collections of strings are passed as string arrays. Falls back to
         /// <see cref="AddParameterWithProperType(NpgsqlCommand, string, object?)"/> otherwise.
         /// </summary>
@@ -1357,12 +1358,12 @@ namespace ShuitNet.ORM.PostgreSQL
             }
             if (property.GetCustomAttribute<JsonbAttribute>() != null)
             {
-                command.Parameters.Add(new NpgsqlParameter(paramName, NpgsqlDbType.Jsonb) { Value = JsonSerializer.Serialize(value) });
+                command.Parameters.Add(new NpgsqlParameter(paramName, NpgsqlDbType.Jsonb) { Value = ToJsonText(property, value) });
                 return;
             }
             if (property.GetCustomAttribute<JsonAttribute>() != null)
             {
-                command.Parameters.Add(new NpgsqlParameter(paramName, NpgsqlDbType.Json) { Value = JsonSerializer.Serialize(value) });
+                command.Parameters.Add(new NpgsqlParameter(paramName, NpgsqlDbType.Json) { Value = ToJsonText(property, value) });
                 return;
             }
             if (property.PropertyType.IsEnum)
@@ -1379,6 +1380,40 @@ namespace ShuitNet.ORM.PostgreSQL
                 return;
             }
             AddParameterWithProperType(command, paramName, value);
+        }
+
+        /// <summary>
+        /// Converts a <see cref="JsonbAttribute"/>/<see cref="JsonAttribute"/> property value to the JSON text
+        /// sent to PostgreSQL. This is the write-side counterpart of the read path in
+        /// <see cref="SetValue{T}(PropertyInfo, ref T, object)"/>, which returns the column text as-is for
+        /// <see cref="string"/> properties.
+        /// <list type="bullet">
+        /// <item>Property declared as <see cref="string"/>: the value is already JSON text and is passed through
+        /// unchanged (not serialized again). It must be valid JSON, otherwise an <see cref="ArgumentException"/>
+        /// naming the property is thrown before the query is sent.</item>
+        /// <item>Any other declared type (including <see cref="object"/>, even when the runtime value is a
+        /// string): the value is serialized with <see cref="JsonSerializer"/>. For <see cref="object"/> this means
+        /// a string value is stored as a JSON string and reads back as a <see cref="JsonElement"/>.</item>
+        /// </list>
+        /// </summary>
+        private static string ToJsonText(PropertyInfo property, object value)
+        {
+            if (property.PropertyType != typeof(string))
+            {
+                return JsonSerializer.Serialize(value);
+            }
+            var text = (string)value;
+            try
+            {
+                using var _ = JsonDocument.Parse(text);
+            }
+            catch (JsonException ex)
+            {
+                throw new ArgumentException(
+                    $"Property '{property.DeclaringType?.Name}.{property.Name}' is a string with [Json]/[Jsonb] and must contain valid JSON text: {ex.Message}",
+                    property.Name, ex);
+            }
+            return text;
         }
 
         /// <summary>

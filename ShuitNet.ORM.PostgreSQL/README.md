@@ -64,6 +64,11 @@ public class User
     [Jsonb]
     public List<string> Roles { get; set; }
 
+    // string型の[Jsonb]/[Json]は「JSONテキストそのもの」を保持します（再シリアライズされません）。
+    // 不正なJSONはクエリ送信前にArgumentExceptionになります。空文字列も不正です（nullはDBNull）。
+    [Jsonb]
+    public string Settings { get; set; } = "{}";
+
     // ソフトデリート（bool方式: false=有効, true=削除済み。DateTime方式も可）
     [SoftDelete]
     public bool IsDeleted { get; set; }
@@ -237,6 +242,14 @@ await connection.ExecuteInTransactionAsync(async () =>
     await connection.InsertAsync(user2);
 });
 ```
+
+## 変更履歴
+
+### 1.3.5
+- **挙動変更**: `string`型プロパティに付けた`[Jsonb]`/`[Json]`は、書き込み時に値をJSONテキストとしてそのまま渡すようになりました（従来は`JsonSerializer.Serialize`を通して二重エンコードされ、読み出しと食い違っていました）。
+  - 契約: `string`の`[Jsonb]`/`[Json]`には正しいJSONテキストを入れる。不正なJSON（空文字列を含む）は`ArgumentException`。
+  - `string`以外の型（`List<T>`・クラスなど）や、宣言型が`object`の場合は従来どおりシリアライズされます。
+  - 1.3.4以前で保存済みの二重エンコード行は自動では直りません。移行例: `UPDATE t SET col = (col #>> '{}')::jsonb WHERE jsonb_typeof(col) = 'string';`（実行前にバックアップとSELECTでの確認を）
 
 ## エラーハンドリング
 

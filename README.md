@@ -385,6 +385,8 @@ public List<Address> Addresses { get; set; }
 public CustomObject Data { get; set; }
 ```
 
+`string` 型のプロパティに付けた場合は「JSONテキストそのもの」として扱われ、再シリアライズされずにそのまま保存・取得されます（1.3.5〜）。正しいJSONでない文字列（空文字列を含む）は `ArgumentException` になります。`string` 以外の型は従来どおりシリアライズされます。MySQLでは `[Jsonb]` は `[Json]` と同じ扱いです。
+
 ### SoftDeleteAttribute
 ソフトデリート（論理削除）カラムを指定します。`DeleteAsync` 呼び出し時に物理削除ではなくこのカラムを更新します。`GetAsync`・`GetAllAsync` などの取得系メソッドでは自動的に削除済みレコードを除外します。
 

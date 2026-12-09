@@ -215,6 +215,15 @@ await connection.ExecuteInTransactionAsync(async () =>
 });
 ```
 
+## 変更履歴
+
+### 1.3.5
+- **挙動変更**: `string`型プロパティに付けた`[Json]`は、書き込み時に値をJSONテキストとしてそのまま渡すようになりました（従来は`JsonSerializer.Serialize`を通して二重エンコードされ、読み出しと食い違っていました）。
+  - 契約: `string`の`[Json]`には正しいJSONテキストを入れる。不正なJSON（空文字列を含む）は`ArgumentException`。
+  - `string`以外の型や、宣言型が`object`の場合は従来どおりシリアライズされます。
+  - `[Jsonb]`もMySQLでは`[Json]`と同じ扱いになりました（従来は無視されていました）。
+  - 1.3.4以前で保存済みの二重エンコード行は自動では直りません。移行例: `UPDATE t SET col = CAST(JSON_UNQUOTE(col) AS JSON) WHERE JSON_TYPE(col) = 'STRING';`（実行前にバックアップとSELECTでの確認を）
+
 ## エラーハンドリング
 
 `DatabaseException`は失敗したSQL文とパラメータ情報（`[Mask]`属性のプロパティは自動マスク）を保持します。Development環境では詳細情報、Production環境では安全なメッセージのみを返します。
