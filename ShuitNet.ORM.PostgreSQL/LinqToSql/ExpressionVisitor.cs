@@ -8,12 +8,20 @@ using ShuitNet.ORM.Attribute;
 
 namespace ShuitNet.ORM.PostgreSQL.LinqToSql
 {
+    /// <summary>
+    /// Walks a LINQ predicate expression tree (typically the body of a <c>Where</c> lambda) and
+    /// translates it into a parameterized PostgreSQL <c>WHERE</c>-clause fragment. Member access on the
+    /// lambda parameter becomes a quoted column reference; any other expression (constants, captured
+    /// variables, external member access) is evaluated and turned into a <c>@pN</c> parameter. Use a new
+    /// instance per expression, then read <see cref="Sql"/> and <see cref="Parameters"/>.
+    /// </summary>
     public class ExpressionVisitor
     {
         private readonly StringBuilder _sql;
         private readonly Dictionary<string, object> _parameters;
         private int _parameterIndex;
 
+        /// <summary>Creates a new visitor with empty SQL output and parameter set.</summary>
         public ExpressionVisitor()
         {
             _sql = new StringBuilder();
@@ -21,9 +29,18 @@ namespace ShuitNet.ORM.PostgreSQL.LinqToSql
             _parameterIndex = 0;
         }
 
+        /// <summary>The SQL fragment accumulated so far by calls to <see cref="Visit(Expression)"/>.</summary>
         public string Sql => _sql.ToString();
+        /// <summary>The parameter values (keyed by generated <c>@pN</c> names) accumulated so far.</summary>
         public Dictionary<string, object> Parameters => _parameters;
 
+        /// <summary>
+        /// Dispatches <paramref name="expression"/> to the appropriate visitor based on its
+        /// <see cref="Expression.NodeType"/>, appending the translated SQL fragment to <see cref="Sql"/>.
+        /// </summary>
+        /// <param name="expression">The expression node to translate.</param>
+        /// <exception cref="NotSupportedException">Thrown when the expression's node type (or, for method
+        /// calls, the specific method) is not one of the supported LINQ constructs.</exception>
         public void Visit(Expression expression)
         {
             switch (expression.NodeType)
@@ -69,6 +86,10 @@ namespace ShuitNet.ORM.PostgreSQL.LinqToSql
             Visit(lambda.Body);
         }
 
+        /// <summary>
+        /// Member access on the lambda parameter (e.g. <c>x.Name</c>) becomes a quoted column reference;
+        /// any other member access (a captured variable or field) is evaluated and added as a parameter.
+        /// </summary>
         private void VisitMemberAccess(MemberExpression memberExpression)
         {
             // メンバーアクセスの対象がラムダパラメータの場合、カラムとして扱う
@@ -149,6 +170,11 @@ namespace ShuitNet.ORM.PostgreSQL.LinqToSql
             Visit(unary.Operand);
         }
 
+        /// <summary>
+        /// Translates <see cref="string"/> <c>Contains</c>/<c>StartsWith</c>/<c>EndsWith</c> calls into a
+        /// SQL <c>LIKE</c> comparison with the appropriate <c>%</c> wildcard placement.
+        /// </summary>
+        /// <exception cref="NotSupportedException">Thrown for any method other than the supported string methods.</exception>
         private void VisitMethodCall(MethodCallExpression methodCall)
         {
             if (methodCall.Method.Name == "Contains" && methodCall.Method.DeclaringType == typeof(string))

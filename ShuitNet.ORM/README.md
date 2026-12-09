@@ -13,7 +13,10 @@ ShuitNet.ORMは、.NET環境でデータベースを簡単に操作するため�
 - **属性ベース設定**: データクラスに属性を付与してマッピング設定
 - **命名規則の自動変換**: CamelCase, SnakeCase, KebabCase, PascalCaseに対応
 - **外部キー対応**: ForeignKey属性によるリレーション処理
-- **マスキング機能**: データの自動マスキング処理
+- **マスキング機能**: データの自動マスキング処理（エラーメッセージ内でも自動マスク）
+- **JSON/JSONB対応**: 複雑な型をJSON(B)としてシリアライズ/デシリアライズ
+- **ソフトデリート**: bool フラグ方式 / DateTime タイムスタンプ方式に対応
+- **環境に応じたエラーハンドリング**: `DatabaseException` と `DatabaseErrorHelper` を提供
 
 ## インストール
 
@@ -63,7 +66,20 @@ public class User
 外部キーの関係を定義します。
 
 ### MaskAttribute
-データの自動マスキングを行います。
+データの自動マスキングを行います。エラー発生時のメッセージ内でも自動的にマスキングされ、機密情報が露出しないようになっています。
+
+### JsonAttribute
+プロパティをJSON型としてシリアライズ/デシリアライズします（PostgreSQL: JSONB、MySQL: JSON）。
+
+### JsonbAttribute
+PostgreSQL専用。プロパティをJSONB型としてシリアライズ/デシリアライズします。
+
+### SoftDeleteAttribute
+ソフトデリート（論理削除）カラムを指定します。`bool`/`bool?`型はフラグ方式（`true`=削除済み）、`DateTime`/`DateTimeOffset`型はタイムスタンプ方式（非null=削除済み）に対応します。`DeleteAsync`は自動的にこのカラムを更新し、取得系メソッドは削除済みレコードを除外します。物理削除には`HardDeleteAsync`を使用してください。
+
+## エラーハンドリング
+
+`DatabaseException`は失敗したSQLとパラメータ情報（`MaskAttribute`でマスク済み）を保持します。`DatabaseErrorHelper.Configure(IHostEnvironment, ILogger?)`でDevelopment/Production環境に応じた詳細度を制御できます。詳細は[ShuitNet.ORM.PostgreSQL](https://www.nuget.org/packages/ShuitNet.ORM.PostgreSQL/)または[ShuitNet.ORM.MySQL](https://www.nuget.org/packages/ShuitNet.ORM.MySQL/)のドキュメントを参照してください。
 
 ## データベース固有の実装
 

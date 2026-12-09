@@ -14,14 +14,18 @@ namespace ShuitNet.ORM
     /// </summary>
     public class DatabaseException : Exception
     {
+        /// <summary>The SQL statement that was executing when the failure occurred, if known.</summary>
         public string? Sql { get; }
+        /// <summary>A formatted, mask-aware representation of the query parameters, if known.</summary>
         public string? ParametersInfo { get; }
 
+        /// <summary>Creates a <see cref="DatabaseException"/> with no SQL/parameter detail attached.</summary>
         public DatabaseException(string message, Exception? innerException = null)
             : base(message, innerException)
         {
         }
 
+        /// <summary>Creates a <see cref="DatabaseException"/> carrying the failing SQL and formatted parameters.</summary>
         public DatabaseException(string message, string? sql, string? parametersInfo, Exception? innerException = null)
             : base(message, innerException)
         {
@@ -29,6 +33,7 @@ namespace ShuitNet.ORM
             ParametersInfo = parametersInfo;
         }
 
+        /// <summary>Returns the base exception text plus the <see cref="Sql"/> and <see cref="ParametersInfo"/>, when present.</summary>
         public override string ToString()
         {
             var sb = new StringBuilder();

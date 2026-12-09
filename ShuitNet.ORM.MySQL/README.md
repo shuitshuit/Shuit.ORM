@@ -17,6 +17,9 @@ ShuitNet.ORM.MySQLは、MySQLデータベースに対応したObject-Relational 
 - **命名規則の自動変換**: CamelCase, SnakeCase, KebabCase, PascalCaseに対応
 - **外部キー対応**: ForeignKey属性によるリレーション処理
 - **トランザクション対応**: 安全なデータ操作
+- **ソフトデリート**: `[SoftDelete]`属性でbool/DateTime方式の論理削除に対応
+- **一括操作**: バルクインサート・Upsert・挿入後即取得をサポート
+- **環境に応じたエラーハンドリング**: Development環境では詳細なSQL/パラメータ情報、Production環境では安全なエラーメッセージ
 
 ## インストール
 
@@ -54,6 +57,14 @@ public class User
     
     [Serial]
     public DateTime CreatedAt { get; set; }
+
+    // JSON型として保存（複雑な型やリストをJSONカラムにマッピング）
+    [Json]
+    public List<string> Roles { get; set; }
+
+    // ソフトデリート（bool方式: false=有効, true=削除済み。DateTime方式も可）
+    [SoftDelete]
+    public bool IsDeleted { get; set; }
 }
 ```
 
@@ -88,7 +99,36 @@ await connection.UpdateAsync(user);
 
 #### データの削除
 ```csharp
+// [SoftDelete]属性があれば論理削除、なければ物理削除
 await connection.DeleteAsync<User>(1);
+await connection.DeleteAsync(user);
+
+// 物理削除（[SoftDelete]属性があっても強制的に行を削除）
+await connection.HardDeleteAsync<User>(1);
+await connection.HardDeleteAsync(user);
+```
+
+#### バルク操作
+```csharp
+// 一括挿入
+var users = new List<User> { user1, user2, user3 };
+await connection.InsertBulkAsync(users);
+
+// Upsert（存在すれば更新、なければ挿入）
+await connection.UpsertAsync(user);
+
+// 挿入してその行を返す（Serial/Auto Incrementのキー値も反映済み）
+var inserted = await connection.InsertAndGetAsync(user);
+Console.WriteLine(inserted.Id); // DB採番後のID
+```
+
+#### ソフトデリートされたレコードも含めて取得
+```csharp
+// 削除済みも含めて全件取得
+var allUsers = await connection.GetAllWithDeletedAsync<User>();
+
+// 削除済みも含めて条件付き取得
+var allFiltered = await connection.GetAllWithDeletedAsync<User>(u => u.Name == "John");
 ```
 
 ### カスタムクエリ
@@ -153,17 +193,47 @@ MySQLConnect.NamingCase = NamingCase.SnakeCase;
 ### トランザクション
 
 ```csharp
-var transaction = await connection.BeginTransaction();
+// 手動でコミット/ロールバックを制御する場合
+var transaction = await connection.BeginTransactionAsync();
 try
 {
     await connection.InsertAsync(user1);
     await connection.InsertAsync(user2);
-    await transaction.CommitAsync();
+    await connection.CommitAsync();
 }
 catch
 {
-    await transaction.RollbackAsync();
+    await connection.RollbackAsync();
     throw;
+}
+
+// 自動コミット/ロールバック（例外時は自動でロールバック）
+await connection.ExecuteInTransactionAsync(async () =>
+{
+    await connection.InsertAsync(user1);
+    await connection.InsertAsync(user2);
+});
+```
+
+## エラーハンドリング
+
+`DatabaseException`は失敗したSQL文とパラメータ情報（`[Mask]`属性のプロパティは自動マスク）を保持します。Development環境では詳細情報、Production環境では安全なメッセージのみを返します。
+
+```csharp
+using ShuitNet.ORM;
+using Microsoft.Extensions.Hosting;
+
+// Program.cs
+DatabaseErrorHelper.Configure(builder.Environment, logger);
+
+try
+{
+    await connection.InsertAsync(user);
+}
+catch (DatabaseException ex)
+{
+    Console.WriteLine($"SQL: {ex.Sql}");
+    Console.WriteLine($"Parameters: {ex.ParametersInfo}");
 }
 ```
 
@@ -172,7 +242,7 @@ catch
 このパッケージは以下のパッケージに依存しています：
 
 - ShuitNet.ORM (コアライブラリ)
-- MySqlConnector (MySQLデータベース接続)
+- MySql.Data (MySQLデータベース接続)
 
 ## ライセンス
 

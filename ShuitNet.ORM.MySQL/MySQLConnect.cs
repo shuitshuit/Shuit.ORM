@@ -11,18 +11,45 @@ using KeyAttribute = ShuitNet.ORM.Attribute.KeyAttribute;
 
 namespace ShuitNet.ORM.MySQL
 {
+    /// <summary>
+    /// Provides a MySQL connection along with CRUD, bulk, soft-delete, transaction, and LINQ query
+    /// operations for classes mapped with ShuitNet.ORM attributes (<see cref="KeyAttribute"/>,
+    /// <see cref="NameAttribute"/>, etc.).
+    /// </summary>
     public class MySQLConnect : IDisposable
     {
+        /// <summary>
+        /// The naming convention used to convert property names to column/table names when a
+        /// <see cref="NameAttribute"/> is not present. Applies process-wide to all
+        /// <see cref="MySQLConnect"/> instances. Defaults to <see cref="NamingCase.CamelCase"/>.
+        /// </summary>
         public static NamingCase NamingCase { get; set; } = NamingCase.CamelCase;
+        /// <summary>Database server host name or address.</summary>
         public string Host { get; set; }
+        /// <summary>Database server port number.</summary>
         public int Port { get; set; }
+        /// <summary>Name of the database to connect to.</summary>
         public string Database { get; set; }
+        /// <summary>User name used to authenticate with the database server.</summary>
         public string Username { get; set; }
+        /// <summary>Password used to authenticate with the database server.</summary>
         public string Password { get; set; }
+        /// <summary>
+        /// Connection string built from (or supplied to) this instance, format:
+        /// Server=xxx;Port=xxx;Database=xxx;Uid=xxx;Pwd=xxx
+        /// </summary>
         public string ConnectionString { get; set; }
         private readonly MySqlConnection _con;
         private MySqlTransaction? _currentTransaction;
 
+        /// <summary>
+        /// Connect to the database using individual connection parameters.
+        /// </summary>
+        /// <param name="host">Database server host name or address.</param>
+        /// <param name="port">Database server port number.</param>
+        /// <param name="database">Name of the database to connect to.</param>
+        /// <param name="username">User name used to authenticate with the database server.</param>
+        /// <param name="password">Password used to authenticate with the database server.</param>
         public MySQLConnect(string host, int port, string database, string username,
             string password)
         {
@@ -59,6 +86,9 @@ namespace ShuitNet.ORM.MySQL
             }
         }
 
+        /// <summary>
+        /// Releases the underlying <see cref="MySqlConnection"/>.
+        /// </summary>
         public void Dispose()
         {
             _con.Dispose();
@@ -72,22 +102,50 @@ namespace ShuitNet.ORM.MySQL
         public sealed override string ToString() =>
             $"Server={Host};Port={Port};Database={Database};Uid={Username};Pwd={Password}";
 
+        /// <summary>
+        /// Implicitly converts a <see cref="MySQLConnect"/> to its connection string, equivalent to
+        /// calling <see cref="ToString"/>.
+        /// </summary>
+        /// <param name="connection">Connection instance to convert.</param>
         public static implicit operator string(MySQLConnect connection) => connection.ToString();
 
+        /// <summary>
+        /// Opens the underlying database connection asynchronously.
+        /// </summary>
         public async Task OpenAsync() => await _con.OpenAsync();
 
+        /// <summary>
+        /// Opens the underlying database connection synchronously.
+        /// </summary>
         public void Open() => _con.Open();
 
+        /// <summary>
+        /// Closes the underlying database connection asynchronously.
+        /// </summary>
         public async Task CloseAsync() => await _con.CloseAsync();
 
+        /// <summary>
+        /// Closes the underlying database connection synchronously.
+        /// </summary>
         public void Close() => _con.Close();
 
+        /// <summary>
+        /// Begins a new database transaction. While active, all operations performed through this
+        /// instance (Get/Insert/Update/Delete/Query/etc.) run inside the transaction until
+        /// <see cref="CommitAsync"/> or <see cref="RollbackAsync"/> is called.
+        /// </summary>
+        /// <returns>The started <see cref="MySqlTransaction"/>.</returns>
         public async ValueTask<MySqlTransaction> BeginTransactionAsync()
         {
             _currentTransaction = await _con.BeginTransactionAsync();
             return _currentTransaction;
         }
 
+        /// <summary>
+        /// Commits the transaction previously started with <see cref="BeginTransactionAsync"/> and
+        /// clears the active transaction so subsequent operations run outside a transaction.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">Thrown when there is no active transaction.</exception>
         public async Task CommitAsync()
         {
             if (_currentTransaction == null)
@@ -96,6 +154,11 @@ namespace ShuitNet.ORM.MySQL
             _currentTransaction = null;
         }
 
+        /// <summary>
+        /// Rolls back the transaction previously started with <see cref="BeginTransactionAsync"/> and
+        /// clears the active transaction so subsequent operations run outside a transaction.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">Thrown when there is no active transaction.</exception>
         public async Task RollbackAsync()
         {
             if (_currentTransaction == null)
@@ -104,6 +167,12 @@ namespace ShuitNet.ORM.MySQL
             _currentTransaction = null;
         }
 
+        /// <summary>
+        /// Runs <paramref name="action"/> inside a new transaction, automatically committing on
+        /// success or rolling back and rethrowing if <paramref name="action"/> throws. The active
+        /// transaction is cleared once the transaction ends.
+        /// </summary>
+        /// <param name="action">Asynchronous work to execute within the transaction.</param>
         public async Task ExecuteInTransactionAsync(Func<Task> action)
         {
             await using var tx = await _con.BeginTransactionAsync();
@@ -124,6 +193,14 @@ namespace ShuitNet.ORM.MySQL
             }
         }
 
+        /// <summary>
+        /// Runs <paramref name="action"/> inside a new transaction, automatically committing and
+        /// returning its result on success, or rolling back and rethrowing if <paramref name="action"/>
+        /// throws. The active transaction is cleared once the transaction ends.
+        /// </summary>
+        /// <typeparam name="T">Type of the value produced by <paramref name="action"/>.</typeparam>
+        /// <param name="action">Asynchronous work to execute within the transaction.</param>
+        /// <returns>The value returned by <paramref name="action"/>.</returns>
         public async Task<T> ExecuteInTransactionAsync<T>(Func<Task<T>> action)
         {
             await using var tx = await _con.BeginTransactionAsync();
@@ -244,6 +321,11 @@ namespace ShuitNet.ORM.MySQL
             }
         }
 
+        /// <summary>
+        /// Resolves an anonymous-type key (each property becomes an <c>AND</c>-ed equality condition)
+        /// to a single record. Called by <see cref="GetAsync{T}"/> when its key argument is an
+        /// anonymous type. Applies the soft-delete filter when applicable.
+        /// </summary>
         private async Task<T> GetByAnonymousAsync<T>(object parameter)
         {
             ArgumentNullException.ThrowIfNull(parameter, nameof(parameter));
@@ -312,8 +394,22 @@ namespace ShuitNet.ORM.MySQL
             }
         }
 
+        /// <summary>
+        /// Retrieves all non-deleted records of a specified type from a database, filtering them based
+        /// on a provided condition.
+        /// </summary>
+        /// <typeparam name="T">Represents the type of objects being retrieved from the database.</typeparam>
+        /// <param name="func">A function that determines whether a retrieved object should be included in the result set.</param>
+        /// <returns>An enumerable collection of objects that meet the specified condition.</returns>
+        /// <exception cref="InvalidOperationException">Thrown when no elements match the condition.</exception>
         public IEnumerable<T> GetAll<T>(Func<T, bool> func) => GetAllAsync(func).Result;
 
+        /// <summary>
+        /// Retrieves all records of the specified type. If <typeparamref name="T"/> declares a
+        /// <see cref="SoftDeleteAttribute"/> property, soft-deleted rows are excluded.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <returns>All matching records, or an empty collection if none exist.</returns>
         public async Task<IEnumerable<T>> GetAllAsync<T>()
         {
             var tableName = GetTableName<T>();
@@ -338,8 +434,20 @@ namespace ShuitNet.ORM.MySQL
             }
         }
 
+        /// <summary>
+        /// Retrieves all records of the specified type. If <typeparamref name="T"/> declares a
+        /// <see cref="SoftDeleteAttribute"/> property, soft-deleted rows are excluded.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <returns>All matching records, or an empty collection if none exist.</returns>
         public IEnumerable<T> GetAll<T>() => GetAllAsync<T>().Result;
 
+        /// <summary>
+        /// Retrieves all records of the specified type, including any that are soft-deleted (the
+        /// soft-delete filter is not applied, unlike <see cref="GetAllAsync{T}()"/>).
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <returns>All records, including soft-deleted ones, or an empty collection if none exist.</returns>
         public async Task<IEnumerable<T>> GetAllWithDeletedAsync<T>()
         {
             var tableName = GetTableName<T>();
@@ -361,8 +469,21 @@ namespace ShuitNet.ORM.MySQL
             }
         }
 
+        /// <summary>
+        /// Retrieves all records of the specified type, including any that are soft-deleted.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <returns>All records, including soft-deleted ones, or an empty collection if none exist.</returns>
         public IEnumerable<T> GetAllWithDeleted<T>() => GetAllWithDeletedAsync<T>().Result;
 
+        /// <summary>
+        /// Retrieves all records of the specified type, including soft-deleted ones, filtering them
+        /// based on a provided condition.
+        /// </summary>
+        /// <typeparam name="T">Represents the type of objects being retrieved from the database.</typeparam>
+        /// <param name="func">A function that determines whether a retrieved object should be included in the result set.</param>
+        /// <returns>An enumerable collection of objects that meet the specified condition.</returns>
+        /// <exception cref="InvalidOperationException">Thrown when no elements match the condition.</exception>
         public async Task<IEnumerable<T>> GetAllWithDeletedAsync<T>(Func<T, bool> func)
         {
             var tableName = GetTableName<T>();
@@ -387,8 +508,27 @@ namespace ShuitNet.ORM.MySQL
             }
         }
 
+        /// <summary>
+        /// Retrieves all records of the specified type, including soft-deleted ones, filtering them
+        /// based on a provided condition.
+        /// </summary>
+        /// <typeparam name="T">Represents the type of objects being retrieved from the database.</typeparam>
+        /// <param name="func">A function that determines whether a retrieved object should be included in the result set.</param>
+        /// <returns>An enumerable collection of objects that meet the specified condition.</returns>
+        /// <exception cref="InvalidOperationException">Thrown when no elements match the condition.</exception>
         public IEnumerable<T> GetAllWithDeleted<T>(Func<T, bool> func) => GetAllWithDeletedAsync(func).Result;
 
+        /// <summary>
+        /// Deletes the record identified by <paramref name="key"/>. If <typeparamref name="T"/>
+        /// declares a <see cref="SoftDeleteAttribute"/> property, this performs a soft delete (setting
+        /// the flag to <c>TRUE</c> for a boolean property, or the timestamp column to the current time
+        /// for any other type) instead of removing the row.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="key">Primary key value of the record to delete.</param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="key"/> is null.</exception>
+        /// <exception cref="ArgumentException">Thrown when <paramref name="key"/> is an empty string.</exception>
         public async Task<int> DeleteAsync<T>(object key)
         {
             ArgumentNullException.ThrowIfNull(key, nameof(key));
@@ -431,8 +571,27 @@ namespace ShuitNet.ORM.MySQL
             }
         }
 
+        /// <summary>
+        /// Deletes the record identified by <paramref name="key"/>. Performs a soft delete instead of
+        /// a hard delete when <typeparamref name="T"/> declares a <see cref="SoftDeleteAttribute"/> property.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="key">Primary key value of the record to delete.</param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="key"/> is null.</exception>
+        /// <exception cref="ArgumentException">Thrown when <paramref name="key"/> is an empty string.</exception>
         public int Delete<T>(object key) => DeleteAsync<T>(key).Result;
 
+        /// <summary>
+        /// Deletes the record corresponding to <paramref name="instance"/>, using its key property
+        /// value. Performs a soft delete instead of a hard delete when <typeparamref name="T"/>
+        /// declares a <see cref="SoftDeleteAttribute"/> property.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="instance">Instance whose key value identifies the record to delete.</param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="instance"/> is null.</exception>
+        /// <exception cref="ArgumentException">Thrown when the key value on <paramref name="instance"/> is null.</exception>
         public async Task<int> DeleteAsync<T>(T instance)
         {
             ArgumentNullException.ThrowIfNull(instance, nameof(instance));
@@ -471,8 +630,28 @@ namespace ShuitNet.ORM.MySQL
             }
         }
 
+        /// <summary>
+        /// Deletes the record corresponding to <paramref name="instance"/>. Performs a soft delete
+        /// instead of a hard delete when <typeparamref name="T"/> declares a
+        /// <see cref="SoftDeleteAttribute"/> property.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="instance">Instance whose key value identifies the record to delete.</param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="instance"/> is null.</exception>
+        /// <exception cref="ArgumentException">Thrown when the key value on <paramref name="instance"/> is null.</exception>
         public int Delete<T>(T instance) => DeleteAsync(instance).Result;
 
+        /// <summary>
+        /// Permanently deletes the record identified by <paramref name="key"/> with a SQL
+        /// <c>DELETE</c>, bypassing soft delete even if <typeparamref name="T"/> declares a
+        /// <see cref="SoftDeleteAttribute"/> property.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="key">Primary key value of the record to delete.</param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="key"/> is null.</exception>
+        /// <exception cref="ArgumentException">Thrown when <paramref name="key"/> is an empty string.</exception>
         public async Task<int> HardDeleteAsync<T>(object key)
         {
             ArgumentNullException.ThrowIfNull(key, nameof(key));
@@ -496,8 +675,26 @@ namespace ShuitNet.ORM.MySQL
             }
         }
 
+        /// <summary>
+        /// Permanently deletes the record identified by <paramref name="key"/>, bypassing soft delete.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="key">Primary key value of the record to delete.</param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="key"/> is null.</exception>
+        /// <exception cref="ArgumentException">Thrown when <paramref name="key"/> is an empty string.</exception>
         public int HardDelete<T>(object key) => HardDeleteAsync<T>(key).Result;
 
+        /// <summary>
+        /// Permanently deletes the record corresponding to <paramref name="instance"/> with a SQL
+        /// <c>DELETE</c>, bypassing soft delete even if <typeparamref name="T"/> declares a
+        /// <see cref="SoftDeleteAttribute"/> property.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="instance">Instance whose key value identifies the record to delete.</param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="instance"/> is null.</exception>
+        /// <exception cref="ArgumentException">Thrown when the key value on <paramref name="instance"/> is null.</exception>
         public async Task<int> HardDeleteAsync<T>(T instance)
         {
             ArgumentNullException.ThrowIfNull(instance, nameof(instance));
@@ -521,8 +718,25 @@ namespace ShuitNet.ORM.MySQL
             }
         }
 
+        /// <summary>
+        /// Permanently deletes the record corresponding to <paramref name="instance"/>, bypassing soft delete.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="instance">Instance whose key value identifies the record to delete.</param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="instance"/> is null.</exception>
+        /// <exception cref="ArgumentException">Thrown when the key value on <paramref name="instance"/> is null.</exception>
         public int HardDelete<T>(T instance) => HardDeleteAsync(instance).Result;
 
+        /// <summary>
+        /// Updates the record identified by the key property of <paramref name="instance"/>, setting
+        /// every property that does not carry an <see cref="IgnoreAttribute"/> or
+        /// <see cref="SerialAttribute"/> to its current value on <paramref name="instance"/>.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="instance">Instance containing the key value and the new column values.</param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="instance"/> is null.</exception>
         public async Task<int> UpdateAsync<T>(T instance)
         {
             ArgumentNullException.ThrowIfNull(instance, nameof(instance));
@@ -552,6 +766,17 @@ namespace ShuitNet.ORM.MySQL
             }
         }
 
+        /// <summary>
+        /// Executes an arbitrary non-query SQL statement (e.g. INSERT/UPDATE/DELETE/DDL).
+        /// </summary>
+        /// <param name="sql">SQL statement to execute, with <c>@name</c> placeholders for parameters.</param>
+        /// <param name="parameter">
+        /// Either an <see cref="IDictionary{TKey, TValue}"/> of parameter name/value pairs, or a plain
+        /// object whose public properties are bound as parameters by name. May be null if the
+        /// statement takes no parameters.
+        /// </param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentException">Thrown when <paramref name="parameter"/> cannot be read.</exception>
         public async Task<int> ExecuteAsync(string sql, object? parameter = null)
         {
             try
@@ -589,8 +814,28 @@ namespace ShuitNet.ORM.MySQL
             }
         }
 
+        /// <summary>
+        /// Executes an arbitrary non-query SQL statement (e.g. INSERT/UPDATE/DELETE/DDL).
+        /// </summary>
+        /// <param name="sql">SQL statement to execute, with <c>@name</c> placeholders for parameters.</param>
+        /// <param name="parameter">
+        /// Either an <see cref="IDictionary{TKey, TValue}"/> of parameter name/value pairs, or a plain
+        /// object whose public properties are bound as parameters by name. May be null if the
+        /// statement takes no parameters.
+        /// </param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentException">Thrown when <paramref name="parameter"/> cannot be read.</exception>
         public int Execute(string sql, object? parameter = null) => ExecuteAsync(sql, parameter).Result;
 
+        /// <summary>
+        /// Inserts a new record for <paramref name="instance"/>. Only properties without an
+        /// <see cref="IgnoreAttribute"/> or <see cref="SerialAttribute"/> and whose value is not null
+        /// are included in the generated <c>INSERT</c> statement.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="instance">Instance to insert.</param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="instance"/> is null.</exception>
         public async Task<int> InsertAsync<T>(T instance)
         {
             if (instance == null) throw new ArgumentNullException(nameof(instance));
@@ -620,8 +865,25 @@ namespace ShuitNet.ORM.MySQL
             }
         }
 
+        /// <summary>
+        /// Inserts a new record for <paramref name="instance"/>. Only properties without an
+        /// <see cref="IgnoreAttribute"/> or <see cref="SerialAttribute"/> and whose value is not null
+        /// are included in the generated <c>INSERT</c> statement.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="instance">Instance to insert.</param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="instance"/> is null.</exception>
         public int Insert<T>(T instance) => InsertAsync(instance).Result;
 
+        /// <summary>
+        /// Inserts multiple records in a single multi-row <c>INSERT</c> statement. Columns are those
+        /// properties of <typeparamref name="T"/> without an <see cref="IgnoreAttribute"/> or
+        /// <see cref="SerialAttribute"/>, regardless of whether their value is null.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="instances">Instances to insert. If empty, no statement is executed.</param>
+        /// <returns>The number of affected rows, or 0 if <paramref name="instances"/> is empty.</returns>
         public async Task<int> InsertBulkAsync<T>(IEnumerable<T> instances)
         {
             var list = instances.ToList();
@@ -658,8 +920,25 @@ namespace ShuitNet.ORM.MySQL
             }
         }
 
+        /// <summary>
+        /// Inserts multiple records in a single multi-row <c>INSERT</c> statement.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="instances">Instances to insert. If empty, no statement is executed.</param>
+        /// <returns>The number of affected rows, or 0 if <paramref name="instances"/> is empty.</returns>
         public int InsertBulk<T>(IEnumerable<T> instances) => InsertBulkAsync(instances).Result;
 
+        /// <summary>
+        /// Inserts a new record for <paramref name="instance"/>, or updates the existing row when a
+        /// unique/primary key conflict occurs, using MySQL's
+        /// <c>INSERT ... ON DUPLICATE KEY UPDATE</c>. Only non-key properties without an
+        /// <see cref="IgnoreAttribute"/> or <see cref="SerialAttribute"/> and whose value is not null
+        /// are included.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="instance">Instance to insert or update.</param>
+        /// <returns>The number of affected rows (MySQL reports 1 for an insert and 2 for an update).</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="instance"/> is null.</exception>
         public async Task<int> UpsertAsync<T>(T instance)
         {
             ArgumentNullException.ThrowIfNull(instance, nameof(instance));
@@ -694,8 +973,27 @@ namespace ShuitNet.ORM.MySQL
             }
         }
 
+        /// <summary>
+        /// Inserts a new record for <paramref name="instance"/>, or updates the existing row on a
+        /// unique/primary key conflict, using MySQL's <c>INSERT ... ON DUPLICATE KEY UPDATE</c>.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="instance">Instance to insert or update.</param>
+        /// <returns>The number of affected rows (MySQL reports 1 for an insert and 2 for an update).</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="instance"/> is null.</exception>
         public int Upsert<T>(T instance) => UpsertAsync(instance).Result;
 
+        /// <summary>
+        /// Inserts a new record for <paramref name="instance"/> and returns the freshly inserted row
+        /// re-read from the database. If <typeparamref name="T"/> has a <see cref="SerialAttribute"/>
+        /// property, the row is looked up by <c>LAST_INSERT_ID()</c>; otherwise it is looked up by the
+        /// <see cref="KeyAttribute"/> property value from <paramref name="instance"/>.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="instance">Instance to insert.</param>
+        /// <returns>The inserted record as read back from the database.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="instance"/> is null.</exception>
+        /// <exception cref="InvalidOperationException">Thrown when no key value can be determined for a non-serial key.</exception>
         public async Task<T> InsertAndGetAsync<T>(T instance)
         {
             ArgumentNullException.ThrowIfNull(instance, nameof(instance));
@@ -745,8 +1043,31 @@ namespace ShuitNet.ORM.MySQL
             }
         }
 
+        /// <summary>
+        /// Inserts a new record for <paramref name="instance"/> and returns the freshly inserted row
+        /// re-read from the database.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="instance">Instance to insert.</param>
+        /// <returns>The inserted record as read back from the database.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="instance"/> is null.</exception>
+        /// <exception cref="InvalidOperationException">Thrown when no key value can be determined for a non-serial key.</exception>
         public T InsertAndGet<T>(T instance) => InsertAndGetAsync(instance).Result;
 
+        /// <summary>
+        /// Executes an arbitrary SQL query and maps each row to <typeparamref name="T"/>. If
+        /// <typeparamref name="T"/> is a scalar type (string, primitive, decimal, DateTime,
+        /// DateTimeOffset, Guid, or TimeSpan), the first column of each row is converted directly
+        /// instead of property mapping.
+        /// </summary>
+        /// <typeparam name="T">Row type to map to, or a scalar type for single-column results.</typeparam>
+        /// <param name="sql">SQL query to execute.</param>
+        /// <param name="parameter">
+        /// Either an <see cref="IDictionary{TKey, TValue}"/> of parameter name/value pairs, or a plain
+        /// object whose public properties are bound as parameters by name. May be null if the query
+        /// takes no parameters.
+        /// </param>
+        /// <returns>The mapped result rows, or an empty collection if none match.</returns>
         public async Task<IEnumerable<T>> QueryAsync<T>(string sql, object? parameter = null)
         {
             try
@@ -793,8 +1114,33 @@ namespace ShuitNet.ORM.MySQL
             }
         }
 
+        /// <summary>
+        /// Executes an arbitrary SQL query and maps each row to <typeparamref name="T"/>.
+        /// </summary>
+        /// <typeparam name="T">Row type to map to, or a scalar type for single-column results.</typeparam>
+        /// <param name="sql">SQL query to execute.</param>
+        /// <param name="parameter">
+        /// Either an <see cref="IDictionary{TKey, TValue}"/> of parameter name/value pairs, or a plain
+        /// object whose public properties are bound as parameters by name. May be null if the query
+        /// takes no parameters.
+        /// </param>
+        /// <returns>The mapped result rows, or an empty collection if none match.</returns>
         public IEnumerable<T> Query<T>(string sql, object? parameter = null) => QueryAsync<T>(sql, parameter).Result;
 
+        /// <summary>
+        /// Executes an arbitrary SQL query and maps the first row to <typeparamref name="T"/>. If
+        /// <typeparamref name="T"/> is a scalar type, the first column of the first row is converted
+        /// directly instead of property mapping.
+        /// </summary>
+        /// <typeparam name="T">Row type to map to, or a scalar type for single-column results.</typeparam>
+        /// <param name="sql">SQL query to execute.</param>
+        /// <param name="parameter">
+        /// Either an <see cref="IDictionary{TKey, TValue}"/> of parameter name/value pairs, or a plain
+        /// object whose public properties are bound as parameters by name. May be null if the query
+        /// takes no parameters.
+        /// </param>
+        /// <returns>The first result row, mapped to <typeparamref name="T"/>.</returns>
+        /// <exception cref="InvalidOperationException">Thrown when the query returns no rows.</exception>
         public async Task<T> QueryFirstAsync<T>(string sql, object? parameter = null)
         {
             try
@@ -836,6 +1182,18 @@ namespace ShuitNet.ORM.MySQL
             }
         }
 
+        /// <summary>
+        /// Executes an arbitrary SQL query and maps the first row to <typeparamref name="T"/>.
+        /// </summary>
+        /// <typeparam name="T">Row type to map to, or a scalar type for single-column results.</typeparam>
+        /// <param name="sql">SQL query to execute.</param>
+        /// <param name="parameter">
+        /// Either an <see cref="IDictionary{TKey, TValue}"/> of parameter name/value pairs, or a plain
+        /// object whose public properties are bound as parameters by name. May be null if the query
+        /// takes no parameters.
+        /// </param>
+        /// <returns>The first result row, mapped to <typeparamref name="T"/>.</returns>
+        /// <exception cref="InvalidOperationException">Thrown when the query returns no rows.</exception>
         public T QueryFirst<T>(string sql, object? parameter = null) => QueryFirstAsync<T>(sql, parameter).Result;
 
         /// <summary>
@@ -883,6 +1241,13 @@ namespace ShuitNet.ORM.MySQL
             }
         }
 
+        /// <summary>
+        /// Execute a SQL query and return a single scalar value
+        /// </summary>
+        /// <typeparam name="T">The type of the scalar value</typeparam>
+        /// <param name="sql">SQL query</param>
+        /// <param name="parameter">Parameters</param>
+        /// <returns>Scalar value</returns>
         public T ExecuteScalar<T>(string sql, object? parameter = null) => ExecuteScalarAsync<T>(sql, parameter).Result;
 
         /// <summary>
@@ -1021,6 +1386,12 @@ namespace ShuitNet.ORM.MySQL
             return fallback?.Name;
         }
 
+        /// <summary>
+        /// Adds a command parameter for <paramref name="property"/>, applying attribute-driven
+        /// conversions first: <see cref="ForeignKeyAttribute"/> conversion, <see cref="JsonAttribute"/>
+        /// serialization, enum-to-string conversion, and <see cref="string"/>-list JSON serialization,
+        /// falling back to <see cref="AddParameterWithProperType"/> otherwise.
+        /// </summary>
         private static void AddPropertyParameter(MySqlCommand command, string paramName, PropertyInfo property, object? value)
         {
             if (value == null)
@@ -1055,6 +1426,12 @@ namespace ShuitNet.ORM.MySQL
             AddParameterWithProperType(command, paramName, value);
         }
 
+        /// <summary>
+        /// Creates a new <typeparamref name="T"/> instance and populates it from the current row of
+        /// <paramref name="reader"/>, matching each column name to a property via
+        /// <see cref="GetPropertyName{T}"/> and applying attribute-driven value conversion via
+        /// <see cref="SetValue{T}"/>.
+        /// </summary>
         private static T MapRow<T>(System.Data.Common.DbDataReader reader)
         {
             var instance = Activator.CreateInstance<T>();
@@ -1221,6 +1598,10 @@ namespace ShuitNet.ORM.MySQL
             }
         }
 
+        /// <summary>
+        /// Determines whether <paramref name="type"/> should be read from the first column of a row
+        /// directly (via <see cref="Convert.ChangeType(object, Type)"/>) rather than mapped property by property.
+        /// </summary>
         private static bool IsScalarType(Type type)
         {
             return type == typeof(string)
@@ -1232,12 +1613,22 @@ namespace ShuitNet.ORM.MySQL
                 || type == typeof(TimeSpan);
         }
 
+        /// <summary>
+        /// Returns the property of <typeparamref name="T"/> marked with
+        /// <see cref="SoftDeleteAttribute"/>, or null if <typeparamref name="T"/> does not support soft delete.
+        /// </summary>
         private static PropertyInfo? GetSoftDeleteProperty<T>()
         {
             return typeof(T).GetProperties()
                 .FirstOrDefault(p => p.GetCustomAttribute<SoftDeleteAttribute>() != null);
         }
 
+        /// <summary>
+        /// Builds the <c>WHERE</c> fragment (without the leading <c>WHERE</c>/<c>AND</c> keyword) that
+        /// excludes soft-deleted rows for <typeparamref name="T"/>: <c>`col` = FALSE</c> for a boolean
+        /// soft-delete property, or <c>`col` IS NULL</c> for a nullable timestamp property. Returns
+        /// null when <typeparamref name="T"/> has no <see cref="SoftDeleteAttribute"/> property.
+        /// </summary>
         private static string? BuildSoftDeleteFilter<T>()
         {
             var prop = GetSoftDeleteProperty<T>();
@@ -1252,6 +1643,14 @@ namespace ShuitNet.ORM.MySQL
         private static string ConvertToSnakeCase(string pascalCaseStr) => NamingConverter.ToSnakeCase(pascalCaseStr);
         private static string ConvertToKebabCase(string pascalCaseStr) => NamingConverter.ToKebabCase(pascalCaseStr);
 
+        /// <summary>
+        /// Sets <paramref name="property"/> on <paramref name="instance"/> from a raw database
+        /// <paramref name="value"/>, applying attribute-driven conversions: properties with
+        /// <see cref="IgnoreAttribute"/> are skipped, <see cref="ForeignKeyAttribute"/> triggers
+        /// <see cref="ForeignKeyConverter"/> conversion, <see cref="MaskAttribute"/> masks the value,
+        /// <see cref="JsonAttribute"/> deserializes JSON, enums are parsed from string/int, and
+        /// <c>List&lt;string&gt;</c> is deserialized from a JSON array string.
+        /// </summary>
         private static void SetValue<T>(PropertyInfo property, ref T instance, object value)
         {
             if (property.GetCustomAttribute<IgnoreAttribute>() != null)

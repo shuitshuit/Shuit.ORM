@@ -8,6 +8,16 @@ using System.Threading.Tasks;
 
 namespace ShuitNet.ORM.MySQL.LinqToSql
 {
+    /// <summary>
+    /// <see cref="IQueryable{T}"/> produced by <see cref="QueryableExtensions.Join{TOuter, TInner, TKey, TResult}"/>
+    /// and its Left/Right/Full variants. Translates the join into a single SQL statement using table
+    /// aliases <c>o</c> (outer) and <c>i</c> (inner); since MySQL has no <c>FULL OUTER JOIN</c>,
+    /// <see cref="JoinType.Full"/> is emulated with a <c>LEFT JOIN ... UNION ... RIGHT JOIN</c> pair.
+    /// </summary>
+    /// <typeparam name="TOuter">Element type of the outer (left) sequence.</typeparam>
+    /// <typeparam name="TInner">Element type of the inner (right) sequence.</typeparam>
+    /// <typeparam name="TKey">Type of the join key shared by both sequences.</typeparam>
+    /// <typeparam name="TResult">Type of the projected join result.</typeparam>
     public class JoinQueryable<TOuter, TInner, TKey, TResult> : IQueryable<TResult>
     {
         private readonly MySQLConnect _connection;
@@ -18,6 +28,16 @@ namespace ShuitNet.ORM.MySQL.LinqToSql
         private readonly Expression<Func<TOuter, TInner, TResult>> _resultSelector;
         private readonly JoinType _joinType;
 
+        /// <summary>
+        /// Creates a queryable that joins <paramref name="outer"/> and <paramref name="inner"/>.
+        /// </summary>
+        /// <param name="connection">Connection used to execute the underlying query.</param>
+        /// <param name="outer">Outer (left) sequence.</param>
+        /// <param name="inner">Inner (right) sequence.</param>
+        /// <param name="outerKeySelector">Member-access expression selecting the join key on <typeparamref name="TOuter"/>.</param>
+        /// <param name="innerKeySelector">Member-access expression selecting the join key on <typeparamref name="TInner"/>.</param>
+        /// <param name="resultSelector">Projection combining a matched outer/inner pair into the result shape.</param>
+        /// <param name="joinType">Kind of SQL join to generate. Defaults to <see cref="JoinType.Inner"/>.</param>
         public JoinQueryable(
             MySQLConnect connection,
             IQueryable<TOuter> outer,
@@ -36,10 +56,16 @@ namespace ShuitNet.ORM.MySQL.LinqToSql
             _joinType = joinType;
         }
 
+        /// <inheritdoc/>
         public Type ElementType => typeof(TResult);
+        /// <inheritdoc/>
         public Expression Expression => Expression.Constant(this);
+        /// <inheritdoc/>
         public IQueryProvider Provider => new MySqlQueryProvider(_connection);
 
+        /// <summary>
+        /// Executes the join synchronously (blocking on the async call) and enumerates the results.
+        /// </summary>
         public IEnumerator<TResult> GetEnumerator()
         {
             var results = ExecuteJoin().Result;
@@ -51,6 +77,10 @@ namespace ShuitNet.ORM.MySQL.LinqToSql
             return GetEnumerator();
         }
 
+        /// <summary>
+        /// Executes the join asynchronously and returns the results as a list.
+        /// </summary>
+        /// <returns>The joined and projected result rows.</returns>
         public async Task<List<TResult>> ToListAsync()
         {
             return await ExecuteJoin();
@@ -232,11 +262,21 @@ namespace ShuitNet.ORM.MySQL.LinqToSql
         }
     }
 
+    /// <summary>
+    /// SQL join kind used by <see cref="JoinQueryable{TOuter, TInner, TKey, TResult}"/>.
+    /// </summary>
     public enum JoinType
     {
+        /// <summary>Generates an <c>INNER JOIN</c>: only rows with matching keys on both sides are returned.</summary>
         Inner,
-        Left, 
+        /// <summary>Generates a <c>LEFT JOIN</c>: all outer rows are returned, with inner columns null when unmatched.</summary>
+        Left,
+        /// <summary>Generates a <c>RIGHT JOIN</c>: all inner rows are returned, with outer columns null when unmatched.</summary>
         Right,
+        /// <summary>
+        /// Emulates a full outer join, since MySQL has no <c>FULL OUTER JOIN</c>: generates a
+        /// <c>LEFT JOIN</c> unioned with a <c>RIGHT JOIN</c> on the same keys.
+        /// </summary>
         Full
     }
 }

@@ -5,16 +5,25 @@ using System.Text.Json;
 
 namespace ShuitNet.ORM
 {
+    /// <summary>
+    /// Optional base class providing JSON (de)serialization helpers that respect
+    /// <see cref="NameAttribute"/> mapping when converting between a table model and JSON.
+    /// </summary>
     public class TableClass
     {
         /// <summary>
-        ///
+        /// Deserializes a JSON object into an instance of <typeparamref name="T"/>, mapping each JSON
+        /// key to the property whose <see cref="NameAttribute"/> matches it (or, failing that, to the
+        /// property with the same name).
         /// </summary>
-        /// <typeparam name="T"></typeparam>
-        /// <param name="json"></param>
-        /// <returns></returns>
-        /// <exception cref="ArgumentException"></exception>
-        /// <exception cref="InvalidOperationException"></exception>
+        /// <typeparam name="T">The target type. Must have a parameterless constructor.</typeparam>
+        /// <param name="json">The JSON text to deserialize.</param>
+        /// <returns>A populated instance of <typeparamref name="T"/>.</returns>
+        /// <exception cref="ArgumentException">
+        /// A property could not be matched to any key in <paramref name="json"/> and is not nullable
+        /// (via <see cref="System.Diagnostics.CodeAnalysis.AllowNullAttribute"/>).
+        /// </exception>
+        /// <exception cref="InvalidOperationException"><typeparamref name="T"/> has no parameterless constructor.</exception>
         public static T FromJson<T>(string json)
         {
             Type type = typeof(T);
@@ -46,6 +55,12 @@ namespace ShuitNet.ORM
                 throw new InvalidOperationException($"{type.Name} does not possess a constructor with no arguments.");
         }
 
+        /// <summary>
+        /// Serializes this instance to indented JSON, using <see cref="NameAttribute"/> as the key
+        /// where present and, for properties whose type declares a <see cref="Attribute.KeyAttribute"/>,
+        /// serializing only that key's value instead of the whole nested object.
+        /// </summary>
+        /// <returns>An indented JSON representation of this instance.</returns>
         [Obsolete]
         public string ToJson()
         {

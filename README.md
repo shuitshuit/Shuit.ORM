@@ -441,18 +441,33 @@ MySQLConnect.NamingCase = NamingCase.SnakeCase;
 ## トランザクション
 
 ```csharp
-var transaction = await connection.BeginTransaction();
+// 手動でコミット/ロールバックを制御する場合
+var transaction = await connection.BeginTransactionAsync();
 try
 {
     await connection.InsertAsync(user1);
     await connection.InsertAsync(user2);
-    await transaction.CommitAsync();
+    await connection.CommitAsync();
 }
 catch
 {
-    await transaction.RollbackAsync();
+    await connection.RollbackAsync();
     throw;
 }
+
+// 自動コミット/ロールバック（例外時は自動でロールバック）
+await connection.ExecuteInTransactionAsync(async () =>
+{
+    await connection.InsertAsync(user1);
+    await connection.InsertAsync(user2);
+});
+
+// 戻り値ありの場合
+var id = await connection.ExecuteInTransactionAsync(async () =>
+{
+    var inserted = await connection.InsertAndGetAsync(user1);
+    return inserted.Id;
+});
 ```
 
 ## エラーハンドリング

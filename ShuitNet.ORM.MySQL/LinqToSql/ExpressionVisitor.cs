@@ -8,12 +8,22 @@ using ShuitNet.ORM.Attribute;
 
 namespace ShuitNet.ORM.MySQL.LinqToSql
 {
+    /// <summary>
+    /// Translates a LINQ predicate expression tree (as used in <c>Where</c> clauses) into a MySQL
+    /// SQL fragment and a parallel set of parameterized values. Column references are resolved via
+    /// <see cref="NameAttribute"/>/<see cref="MySQLConnect.NamingCase"/>, and any sub-expression that
+    /// is not a direct member access on the lambda parameter (constants, captured variables, closures)
+    /// is compiled and evaluated to produce a bound <c>@pN</c> parameter.
+    /// </summary>
     public class ExpressionVisitor
     {
         private readonly StringBuilder _sql;
         private readonly Dictionary<string, object> _parameters;
         private int _parameterIndex;
 
+        /// <summary>
+        /// Creates a new visitor with empty SQL output and parameter set.
+        /// </summary>
         public ExpressionVisitor()
         {
             _sql = new StringBuilder();
@@ -21,9 +31,20 @@ namespace ShuitNet.ORM.MySQL.LinqToSql
             _parameterIndex = 0;
         }
 
+        /// <summary>The SQL fragment accumulated so far by calls to <see cref="Visit"/>.</summary>
         public string Sql => _sql.ToString();
+        /// <summary>The parameter values (keyed by generated <c>@pN</c> names) accumulated so far by calls to <see cref="Visit"/>.</summary>
         public Dictionary<string, object> Parameters => _parameters;
 
+        /// <summary>
+        /// Recursively translates <paramref name="expression"/> into SQL, appending the result to
+        /// <see cref="Sql"/> and any literal/captured values to <see cref="Parameters"/>. Supports
+        /// lambda bodies, member access, comparison and logical operators, constants, type
+        /// conversions, and the <see cref="string"/> methods <c>Contains</c>/<c>StartsWith</c>/<c>EndsWith</c>
+        /// (translated to <c>LIKE</c>).
+        /// </summary>
+        /// <param name="expression">Expression node to translate.</param>
+        /// <exception cref="NotSupportedException">Thrown when the expression uses a node type or method that is not supported.</exception>
         public void Visit(Expression expression)
         {
             switch (expression.NodeType)
