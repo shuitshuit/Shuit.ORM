@@ -8,6 +8,19 @@ using System.Threading.Tasks;
 
 namespace ShuitNet.ORM.PostgreSQL.LinqToSql
 {
+    /// <summary>
+    /// <see cref="IQueryable{T}"/> produced by <see cref="QueryableExtensions.Join{TOuter, TInner, TKey, TResult}"/>,
+    /// <see cref="QueryableExtensions.LeftJoin{TOuter, TInner, TKey, TResult}"/>,
+    /// <see cref="QueryableExtensions.RightJoin{TOuter, TInner, TKey, TResult}"/>, and
+    /// <see cref="QueryableExtensions.FullJoin{TOuter, TInner, TKey, TResult}"/>. Translates the join into a
+    /// single SQL statement joining the outer and inner tables (aliased <c>o</c>/<c>i</c>) on the key
+    /// selectors, projecting columns named by the result selector when it is a <c>new {}</c>
+    /// expression, or every column of both tables (inner columns prefixed <c>Inner_</c>) otherwise.
+    /// </summary>
+    /// <typeparam name="TOuter">The element type of the outer (left) sequence.</typeparam>
+    /// <typeparam name="TInner">The element type of the inner (right) sequence.</typeparam>
+    /// <typeparam name="TKey">The type of the join key.</typeparam>
+    /// <typeparam name="TResult">The type produced for each joined pair.</typeparam>
     public class JoinQueryable<TOuter, TInner, TKey, TResult> : IQueryable<TResult>
     {
         private readonly PostgreSqlConnect _connection;
@@ -18,6 +31,16 @@ namespace ShuitNet.ORM.PostgreSQL.LinqToSql
         private readonly Expression<Func<TOuter, TInner, TResult>> _resultSelector;
         private readonly JoinType _joinType;
 
+        /// <summary>
+        /// Creates a queryable that joins <paramref name="outer"/> and <paramref name="inner"/>.
+        /// </summary>
+        /// <param name="connection">Connection used to execute the underlying query.</param>
+        /// <param name="outer">The outer (left) sequence.</param>
+        /// <param name="inner">The inner (right) sequence.</param>
+        /// <param name="outerKeySelector">Selects the join key from the outer sequence; must be a simple member access.</param>
+        /// <param name="innerKeySelector">Selects the join key from the inner sequence; must be a simple member access.</param>
+        /// <param name="resultSelector">Projects each matched pair into a result.</param>
+        /// <param name="joinType">The SQL join kind to use. Defaults to <see cref="JoinType.Inner"/>.</param>
         public JoinQueryable(
             PostgreSqlConnect connection,
             IQueryable<TOuter> outer,
@@ -36,10 +59,17 @@ namespace ShuitNet.ORM.PostgreSQL.LinqToSql
             _joinType = joinType;
         }
 
+        /// <summary>The element type of the query results.</summary>
         public Type ElementType => typeof(TResult);
+        /// <summary>The expression tree for this query. Always a constant wrapping this instance.</summary>
         public Expression Expression => Expression.Constant(this);
+        /// <summary>The query provider associated with this queryable.</summary>
         public IQueryProvider Provider => new PostgreSqlQueryProvider(_connection);
 
+        /// <summary>
+        /// Executes the join and returns an enumerator over the resulting rows. Blocks on the
+        /// underlying asynchronous query.
+        /// </summary>
         public IEnumerator<TResult> GetEnumerator()
         {
             var results = ExecuteJoin().Result;
@@ -51,6 +81,7 @@ namespace ShuitNet.ORM.PostgreSQL.LinqToSql
             return GetEnumerator();
         }
 
+        /// <summary>Executes the join asynchronously and returns the resulting rows as a list.</summary>
         public async Task<List<TResult>> ToListAsync()
         {
             return await ExecuteJoin();
@@ -213,11 +244,16 @@ namespace ShuitNet.ORM.PostgreSQL.LinqToSql
         }
     }
 
+    /// <summary>SQL join kind used by <see cref="JoinQueryable{TOuter, TInner, TKey, TResult}"/>.</summary>
     public enum JoinType
     {
+        /// <summary>Only rows with a matching key on both sides (SQL <c>INNER JOIN</c>).</summary>
         Inner,
-        Left, 
+        /// <summary>All outer rows, with inner columns null when there is no match (SQL <c>LEFT JOIN</c>).</summary>
+        Left,
+        /// <summary>All inner rows, with outer columns null when there is no match (SQL <c>RIGHT JOIN</c>).</summary>
         Right,
+        /// <summary>All rows from both sides, matched where possible (SQL <c>FULL OUTER JOIN</c>).</summary>
         Full
     }
 }

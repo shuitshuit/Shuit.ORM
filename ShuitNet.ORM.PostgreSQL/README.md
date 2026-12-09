@@ -18,6 +18,10 @@ ShuitNet.ORM.PostgreSQLは、PostgreSQLデータベースに対応したObject-R
 - **外部キー対応**: ForeignKey属性によるリレーション処理
 - **スキーマ対応**: PostgreSQLのスキーマ機能をサポート
 - **トランザクション対応**: 安全なデータ操作
+- **JSON/JSONB対応**: `[Json]`/`[Jsonb]`属性で複雑な型をJSONBカラムにマッピング
+- **ソフトデリート**: `[SoftDelete]`属性でbool/DateTime方式の論理削除に対応
+- **一括操作**: バルクインサート・Upsert・挿入後即取得をサポート
+- **環境に応じたエラーハンドリング**: Development環境では詳細なSQL/パラメータ情報、Production環境では安全なエラーメッセージ
 
 ## インストール
 
@@ -55,6 +59,19 @@ public class User
     
     [Serial]
     public DateTime CreatedAt { get; set; }
+
+    // JSONB型として保存（複雑な型やリストをJSONBカラムにマッピング）
+    [Jsonb]
+    public List<string> Roles { get; set; }
+
+    // string型の[Jsonb]/[Json]は「JSONテキストそのもの」を保持します（再シリアライズされません）。
+    // 不正なJSONはクエリ送信前にArgumentExceptionになります。空文字列も不正です（nullはDBNull）。
+    [Jsonb]
+    public string Settings { get; set; } = "{}";
+
+    // ソフトデリート（bool方式: false=有効, true=削除済み。DateTime方式も可）
+    [SoftDelete]
+    public bool IsDeleted { get; set; }
 }
 ```
 
@@ -104,7 +121,36 @@ await connection.UpdateAsync(user);
 
 #### データの削除
 ```csharp
+// [SoftDelete]属性があれば論理削除、なければ物理削除
 await connection.DeleteAsync<User>(1);
+await connection.DeleteAsync(user);
+
+// 物理削除（[SoftDelete]属性があっても強制的に行を削除）
+await connection.HardDeleteAsync<User>(1);
+await connection.HardDeleteAsync(user);
+```
+
+#### バルク操作
+```csharp
+// 一括挿入
+var users = new List<User> { user1, user2, user3 };
+await connection.InsertBulkAsync(users);
+
+// Upsert（存在すれば更新、なければ挿入）
+await connection.UpsertAsync(user);
+
+// 挿入してその行を返す（Serial/Auto Incrementのキー値も反映済み）
+var inserted = await connection.InsertAndGetAsync(user);
+Console.WriteLine(inserted.Id); // DB採番後のID
+```
+
+#### ソフトデリートされたレコードも含めて取得
+```csharp
+// 削除済みも含めて全件取得
+var allUsers = await connection.GetAllWithDeletedAsync<User>();
+
+// 削除済みも含めて条件付き取得
+var allFiltered = await connection.GetAllWithDeletedAsync<User>(u => u.Name == "John");
 ```
 
 ### カスタムクエリ
@@ -175,17 +221,55 @@ PostgreSqlConnect.NamingCase = NamingCase.SnakeCase;
 ### トランザクション
 
 ```csharp
-var transaction = await connection.BeginTransaction();
+// 手動でコミット/ロールバックを制御する場合
+var transaction = await connection.BeginTransactionAsync();
 try
 {
     await connection.InsertAsync(user1);
     await connection.InsertAsync(user2);
-    await transaction.CommitAsync();
+    await connection.CommitAsync();
 }
 catch
 {
-    await transaction.RollbackAsync();
+    await connection.RollbackAsync();
     throw;
+}
+
+// 自動コミット/ロールバック（例外時は自動でロールバック）
+await connection.ExecuteInTransactionAsync(async () =>
+{
+    await connection.InsertAsync(user1);
+    await connection.InsertAsync(user2);
+});
+```
+
+## 変更履歴
+
+### 1.3.5
+- **挙動変更**: `string`型プロパティに付けた`[Jsonb]`/`[Json]`は、書き込み時に値をJSONテキストとしてそのまま渡すようになりました（従来は`JsonSerializer.Serialize`を通して二重エンコードされ、読み出しと食い違っていました）。
+  - 契約: `string`の`[Jsonb]`/`[Json]`には正しいJSONテキストを入れる。不正なJSON（空文字列を含む）は`ArgumentException`。
+  - `string`以外の型（`List<T>`・クラスなど）や、宣言型が`object`の場合は従来どおりシリアライズされます。
+  - 1.3.4以前で保存済みの二重エンコード行は自動では直りません。移行例: `UPDATE t SET col = (col #>> '{}')::jsonb WHERE jsonb_typeof(col) = 'string';`（実行前にバックアップとSELECTでの確認を）
+
+## エラーハンドリング
+
+`DatabaseException`は失敗したSQL文とパラメータ情報（`[Mask]`属性のプロパティは自動マスク）を保持します。Development環境では詳細情報、Production環境では安全なメッセージのみを返します。
+
+```csharp
+using ShuitNet.ORM;
+using Microsoft.Extensions.Hosting;
+
+// Program.cs
+DatabaseErrorHelper.Configure(builder.Environment, logger);
+
+try
+{
+    await connection.InsertAsync(user);
+}
+catch (DatabaseException ex)
+{
+    Console.WriteLine($"SQL: {ex.Sql}");
+    Console.WriteLine($"Parameters: {ex.ParametersInfo}");
 }
 ```
 

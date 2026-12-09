@@ -4,12 +4,13 @@
     <TargetFramework>net8.0</TargetFramework>
     <ImplicitUsings>disable</ImplicitUsings>
     <Nullable>enable</Nullable>
+    <GenerateDocumentationFile>True</GenerateDocumentationFile>
     <Authors>shuit</Authors>
     <Company>$(Authors).net</Company>
     <NeutralLanguage>ja-JP</NeutralLanguage>
     <Title>ShuitNet.ORM.PostgreSQL</Title>
 	<PackageLicenseExpression>MIT</PackageLicenseExpression>
-	<Version>1.3.4</Version>
+	<Version>1.3.5</Version>
 	<GeneratePackageOnBuild>True</GeneratePackageOnBuild>
 	<PackageReadmeFile>README.md</PackageReadmeFile>
 	<RepositoryUrl>https://github.com/shuitshuit/Shuit.ORM</RepositoryUrl>

@@ -385,6 +385,8 @@ public List<Address> Addresses { get; set; }
 public CustomObject Data { get; set; }
 ```
 
+`string` 型のプロパティに付けた場合は「JSONテキストそのもの」として扱われ、再シリアライズされずにそのまま保存・取得されます（1.3.5〜）。正しいJSONでない文字列（空文字列を含む）は `ArgumentException` になります。`string` 以外の型は従来どおりシリアライズされます。MySQLでは `[Jsonb]` は `[Json]` と同じ扱いです。
+
 ### SoftDeleteAttribute
 ソフトデリート（論理削除）カラムを指定します。`DeleteAsync` 呼び出し時に物理削除ではなくこのカラムを更新します。`GetAsync`・`GetAllAsync` などの取得系メソッドでは自動的に削除済みレコードを除外します。
 
@@ -441,18 +443,33 @@ MySQLConnect.NamingCase = NamingCase.SnakeCase;
 ## トランザクション
 
 ```csharp
-var transaction = await connection.BeginTransaction();
+// 手動でコミット/ロールバックを制御する場合
+var transaction = await connection.BeginTransactionAsync();
 try
 {
     await connection.InsertAsync(user1);
     await connection.InsertAsync(user2);
-    await transaction.CommitAsync();
+    await connection.CommitAsync();
 }
 catch
 {
-    await transaction.RollbackAsync();
+    await connection.RollbackAsync();
     throw;
 }
+
+// 自動コミット/ロールバック（例外時は自動でロールバック）
+await connection.ExecuteInTransactionAsync(async () =>
+{
+    await connection.InsertAsync(user1);
+    await connection.InsertAsync(user2);
+});
+
+// 戻り値ありの場合
+var id = await connection.ExecuteInTransactionAsync(async () =>
+{
+    var inserted = await connection.InsertAndGetAsync(user1);
+    return inserted.Id;
+});
 ```
 
 ## エラーハンドリング

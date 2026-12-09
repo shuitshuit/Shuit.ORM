@@ -6,15 +6,30 @@ using System.Reflection;
 
 namespace ShuitNet.ORM.PostgreSQL.LinqToSql
 {
+    /// <summary>
+    /// <see cref="IQueryProvider"/> that translates the expression trees built by
+    /// <see cref="PostgreSqlQueryable{T}"/> (and the other queryables in this namespace) into SQL and
+    /// executes them against a <see cref="PostgreSqlConnect"/>. Supports <c>Where</c>, <c>Select</c>,
+    /// <c>OrderBy</c>/<c>OrderByDescending</c>/<c>ThenBy</c>/<c>ThenByDescending</c>, <c>Take</c>, <c>Skip</c>,
+    /// and <c>Count</c>.
+    /// </summary>
     public class PostgreSqlQueryProvider : IQueryProvider
     {
         private readonly PostgreSqlConnect _connection;
 
+        /// <summary>Creates a provider that executes queries against <paramref name="connection"/>.</summary>
+        /// <param name="connection">Connection used to execute translated queries.</param>
         public PostgreSqlQueryProvider(PostgreSqlConnect connection)
         {
             _connection = connection;
         }
 
+        /// <summary>
+        /// Creates a new queryable of the element type inferred from <paramref name="expression"/>,
+        /// wrapping it in a <see cref="PostgreSqlQueryable{T}"/> via reflection.
+        /// </summary>
+        /// <param name="expression">The expression tree representing the new query.</param>
+        /// <returns>A non-generic queryable wrapping the expression.</returns>
         public IQueryable CreateQuery(Expression expression)
         {
             var elementType = expression.Type.GetGenericArguments()[0];
@@ -22,16 +37,31 @@ namespace ShuitNet.ORM.PostgreSQL.LinqToSql
             return (IQueryable)Activator.CreateInstance(queryableType, _connection, expression)!;
         }
 
+        /// <summary>Creates a new strongly-typed queryable wrapping <paramref name="expression"/>.</summary>
+        /// <typeparam name="TElement">The element type of the query.</typeparam>
+        /// <param name="expression">The expression tree representing the new query.</param>
+        /// <returns>A <see cref="PostgreSqlQueryable{T}"/> wrapping the expression.</returns>
         public IQueryable<TElement> CreateQuery<TElement>(Expression expression)
         {
             return new PostgreSqlQueryable<TElement>(_connection, expression);
         }
 
+        /// <summary>Executes <paramref name="expression"/> and returns its result as <see cref="object"/>.</summary>
+        /// <param name="expression">The expression tree to execute.</param>
+        /// <returns>The query result.</returns>
         public object Execute(Expression expression)
         {
             return Execute<object>(expression);
         }
 
+        /// <summary>
+        /// Executes <paramref name="expression"/> and returns its result. A <c>Count()</c> call is
+        /// translated directly into <c>SELECT COUNT(*) FROM ... WHERE ...</c>; any other expression is
+        /// translated via <see cref="BuildSql{T}(Expression)"/> and its first row returned.
+        /// </summary>
+        /// <typeparam name="TResult">The expected result type.</typeparam>
+        /// <param name="expression">The expression tree to execute.</param>
+        /// <returns>The query result.</returns>
         public TResult Execute<TResult>(Expression expression)
         {
             // Count()メソッドの場合は特別な処理
@@ -66,6 +96,14 @@ namespace ShuitNet.ORM.PostgreSQL.LinqToSql
             return results2.First();
         }
 
+        /// <summary>
+        /// Translates a full query expression tree into a SQL <c>SELECT</c> statement, combining the
+        /// select column list, <c>WHERE</c> clause, <c>ORDER BY</c> clause, and <c>LIMIT</c>/<c>OFFSET</c>
+        /// clause extracted from the tree.
+        /// </summary>
+        /// <typeparam name="T">The element type the query projects to.</typeparam>
+        /// <param name="expression">The expression tree representing the query.</param>
+        /// <returns>The generated SQL and its parameters.</returns>
         public SqlResult BuildSql<T>(Expression expression)
         {
             // Expressionツリーから元のエンティティ型を取得
@@ -221,6 +259,17 @@ namespace ShuitNet.ORM.PostgreSQL.LinqToSql
             return "";
         }
 
+        /// <summary>
+        /// Extracts every <c>Where</c> call in the expression tree, translates each predicate with a new
+        /// <see cref="ExpressionVisitor"/>, and combines them with <c>AND</c> into a single SQL condition
+        /// (as if consecutive <c>Where</c> calls had been merged with <c>&amp;&amp;</c>).
+        /// </summary>
+        /// <typeparam name="T">The element type of the sequence being filtered.</typeparam>
+        /// <param name="expression">The expression tree to extract <c>Where</c> conditions from.</param>
+        /// <returns>
+        /// A <see cref="SqlResult"/> whose <see cref="SqlResult.WhereClause"/> holds the combined condition
+        /// (empty if there is no <c>Where</c> call) and whose <see cref="SqlResult.Parameters"/> holds its values.
+        /// </returns>
         public SqlResult BuildWhereClause<T>(Expression expression)
         {
             var visitor = new ExpressionVisitor();
@@ -266,6 +315,15 @@ namespace ShuitNet.ORM.PostgreSQL.LinqToSql
             return whereExpressions;
         }
 
+        /// <summary>
+        /// Finds the nearest <c>OrderBy</c>/<c>OrderByDescending</c>/<c>ThenBy</c>/<c>ThenByDescending</c>
+        /// call in the expression tree and translates its key selector into a SQL <c>ORDER BY</c> column
+        /// with direction. Only a single ordering key is supported; only the first one found (searching
+        /// from the outermost call inward) is used.
+        /// </summary>
+        /// <typeparam name="T">The element type of the sequence being ordered.</typeparam>
+        /// <param name="expression">The expression tree to extract the ordering from.</param>
+        /// <returns>The <c>"&quot;column&quot; ASC"</c>/<c>"DESC"</c> fragment, or an empty string if there is no ordering call.</returns>
         public string BuildOrderByClause<T>(Expression expression)
         {
             if (expression is MethodCallExpression methodCall)
@@ -319,10 +377,14 @@ namespace ShuitNet.ORM.PostgreSQL.LinqToSql
         private static string ConvertToKebabCase(string pascalCaseStr) => NamingConverter.ToKebabCase(pascalCaseStr);
     }
 
+    /// <summary>Holds a generated SQL fragment along with the parameter values it references.</summary>
     public class SqlResult
     {
+        /// <summary>The full SQL statement, when this result represents a complete query.</summary>
         public string Query { get; set; } = "";
+        /// <summary>The SQL <c>WHERE</c> condition text (without the <c>WHERE</c> keyword), when this result represents a filter.</summary>
         public string WhereClause { get; set; } = "";
+        /// <summary>Parameter values (keyed by parameter name) referenced by <see cref="Query"/> or <see cref="WhereClause"/>.</summary>
         public Dictionary<string, object> Parameters { get; set; } = new();
     }
 }

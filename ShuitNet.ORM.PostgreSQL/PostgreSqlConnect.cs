@@ -14,18 +14,47 @@ using System.Threading.Tasks;
 
 namespace ShuitNet.ORM.PostgreSQL
 {
+    /// <summary>
+    /// ORM connection to a PostgreSQL database. Wraps an <see cref="NpgsqlConnection"/> and exposes
+    /// CRUD, bulk, soft-delete, transaction, raw SQL, and LINQ (<see cref="AsQueryable{T}"/>) operations
+    /// based on a data class's properties and <see cref="ShuitNet.ORM.Attribute"/> annotations.
+    /// </summary>
     public class PostgreSqlConnect : IDisposable
     {
+        /// <summary>
+        /// The naming convention used to convert C# property names to database column/table names
+        /// when a property or class has no explicit <see cref="NameAttribute"/>. Defaults to
+        /// <see cref="NamingCase.CamelCase"/>. This is a static, process-wide setting shared by every
+        /// <see cref="PostgreSqlConnect"/> instance and by the LINQ provider.
+        /// </summary>
         public static NamingCase NamingCase { get; set; } = NamingCase.CamelCase;
+        /// <summary>Database server host name or address.</summary>
         public string Host { get; set; }
+        /// <summary>Database server port number.</summary>
         public int Port { get; set; }
+        /// <summary>Name of the database to connect to.</summary>
         public string Database { get; set; }
+        /// <summary>User name used to authenticate with the database.</summary>
         public string Username { get; set; }
+        /// <summary>Password used to authenticate with the database.</summary>
         public string Password { get; set; }
+        /// <summary>
+        /// Connection string built from <see cref="Host"/>, <see cref="Port"/>, <see cref="Database"/>,
+        /// <see cref="Username"/>, and <see cref="Password"/>, or the raw string supplied to the
+        /// <see cref="PostgreSqlConnect(string)"/> constructor.
+        /// </summary>
         public string ConnectionString { get; set; }
         private readonly NpgsqlConnection _con;
         private NpgsqlTransaction? _currentTransaction;
 
+        /// <summary>
+        /// Create a connection using individual connection parameters.
+        /// </summary>
+        /// <param name="host">Database server host name or address.</param>
+        /// <param name="port">Database server port number.</param>
+        /// <param name="database">Name of the database to connect to.</param>
+        /// <param name="username">User name used to authenticate with the database.</param>
+        /// <param name="password">Password used to authenticate with the database.</param>
         public PostgreSqlConnect(string host, int port, string database, string username,
             string password)
         {
@@ -62,6 +91,10 @@ namespace ShuitNet.ORM.PostgreSQL
             }
         }
 
+        /// <summary>
+        /// Dispose the underlying <see cref="NpgsqlConnection"/>. Does not commit or roll back a
+        /// transaction that is still in progress.
+        /// </summary>
         public void Dispose()
         {
             _con.Dispose();
@@ -75,22 +108,40 @@ namespace ShuitNet.ORM.PostgreSQL
         public sealed override string ToString() =>
             $"Host={Host};Port={Port};Database={Database};Username={Username};Password={Password}";
 
+        /// <summary>
+        /// Implicitly converts a <see cref="PostgreSqlConnect"/> to its connection string representation.
+        /// </summary>
+        /// <param name="connection">The connection to convert.</param>
         public static implicit operator string(PostgreSqlConnect connection) => connection.ToString();
 
+        /// <summary>Opens the underlying database connection asynchronously.</summary>
         public async Task OpenAsync() => await _con.OpenAsync();
 
+        /// <summary>Opens the underlying database connection.</summary>
         public void Open() => _con.Open();
 
+        /// <summary>Closes the underlying database connection asynchronously.</summary>
         public async Task CloseAsync() => await _con.CloseAsync();
 
+        /// <summary>Closes the underlying database connection.</summary>
         public void Close() => _con.Close();
 
+        /// <summary>
+        /// Begins a new database transaction. All subsequent CRUD/query/execute calls on this
+        /// instance run against this transaction until it is committed or rolled back.
+        /// </summary>
+        /// <returns>The started <see cref="NpgsqlTransaction"/>.</returns>
         public async ValueTask<NpgsqlTransaction> BeginTransactionAsync()
         {
             _currentTransaction = await _con.BeginTransactionAsync();
             return _currentTransaction;
         }
 
+        /// <summary>
+        /// Commits the transaction started by <see cref="BeginTransactionAsync"/> and clears it so
+        /// subsequent operations run outside a transaction again.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">Thrown when there is no active transaction.</exception>
         public async Task CommitAsync()
         {
             if (_currentTransaction == null)
@@ -99,6 +150,11 @@ namespace ShuitNet.ORM.PostgreSQL
             _currentTransaction = null;
         }
 
+        /// <summary>
+        /// Rolls back the transaction started by <see cref="BeginTransactionAsync"/> and clears it so
+        /// subsequent operations run outside a transaction again.
+        /// </summary>
+        /// <exception cref="InvalidOperationException">Thrown when there is no active transaction.</exception>
         public async Task RollbackAsync()
         {
             if (_currentTransaction == null)
@@ -107,6 +163,12 @@ namespace ShuitNet.ORM.PostgreSQL
             _currentTransaction = null;
         }
 
+        /// <summary>
+        /// Runs <paramref name="action"/> inside a new transaction, committing it if the action
+        /// completes successfully or rolling it back and rethrowing if it throws. The transaction is
+        /// cleared afterwards regardless of outcome.
+        /// </summary>
+        /// <param name="action">The asynchronous operation to run within the transaction.</param>
         public async Task ExecuteInTransactionAsync(Func<Task> action)
         {
             await using var tx = await _con.BeginTransactionAsync();
@@ -127,6 +189,14 @@ namespace ShuitNet.ORM.PostgreSQL
             }
         }
 
+        /// <summary>
+        /// Runs <paramref name="action"/> inside a new transaction, committing it and returning its
+        /// result if the action completes successfully, or rolling it back and rethrowing if it
+        /// throws. The transaction is cleared afterwards regardless of outcome.
+        /// </summary>
+        /// <typeparam name="T">The type of the result produced by <paramref name="action"/>.</typeparam>
+        /// <param name="action">The asynchronous operation to run within the transaction.</param>
+        /// <returns>The result returned by <paramref name="action"/>.</returns>
         public async Task<T> ExecuteInTransactionAsync<T>(Func<Task<T>> action)
         {
             await using var tx = await _con.BeginTransactionAsync();
@@ -248,6 +318,10 @@ namespace ShuitNet.ORM.PostgreSQL
             }
         }
 
+        /// <summary>
+        /// Retrieves a single record matching every property of an anonymous type as an AND-ed equality
+        /// filter (e.g. <c>new { Id = 1, Name = "test" }</c>), honoring any soft-delete filter for <typeparamref name="T"/>.
+        /// </summary>
         private async Task<T> GetByAnonymousAsync<T>(object parameter)
         {
             ArgumentNullException.ThrowIfNull(parameter, nameof(parameter));
@@ -318,8 +392,22 @@ namespace ShuitNet.ORM.PostgreSQL
             }
         }
 
+        /// <summary>
+        /// Retrieves all non-deleted records of the specified type, filtering them based on a provided
+        /// condition. Blocks on the asynchronous call.
+        /// </summary>
+        /// <typeparam name="T">Represents the type of objects being retrieved from the database.</typeparam>
+        /// <param name="func">A function that determines whether a retrieved object should be included in the result set.</param>
+        /// <returns>An enumerable collection of objects that meet the specified condition.</returns>
+        /// <exception cref="InvalidOperationException">Thrown when no elements match the condition.</exception>
         public IEnumerable<T> GetAll<T>(Func<T, bool> func) => GetAllAsync(func).Result;
 
+        /// <summary>
+        /// Retrieves all records of the specified type. If <typeparamref name="T"/> has a property
+        /// marked with <see cref="SoftDeleteAttribute"/>, records flagged as deleted are excluded.
+        /// </summary>
+        /// <typeparam name="T">Represents the type of objects being retrieved from the database.</typeparam>
+        /// <returns>An enumerable collection of all matching records.</returns>
         public async Task<IEnumerable<T>> GetAllAsync<T>()
         {
             var tableName = GetTableName<T>();
@@ -344,8 +432,19 @@ namespace ShuitNet.ORM.PostgreSQL
             }
         }
 
+        /// <summary>
+        /// Retrieves all records of the specified type. Blocks on the asynchronous call.
+        /// </summary>
+        /// <typeparam name="T">Represents the type of objects being retrieved from the database.</typeparam>
+        /// <returns>An enumerable collection of all matching records.</returns>
         public IEnumerable<T> GetAll<T>() => GetAllAsync<T>().Result;
 
+        /// <summary>
+        /// Retrieves all records of the specified type, including those flagged as soft-deleted.
+        /// Unlike <see cref="GetAllAsync{T}()"/>, no soft-delete filter is applied.
+        /// </summary>
+        /// <typeparam name="T">Represents the type of objects being retrieved from the database.</typeparam>
+        /// <returns>An enumerable collection of all records, deleted or not.</returns>
         public async Task<IEnumerable<T>> GetAllWithDeletedAsync<T>()
         {
             var tableName = GetTableName<T>();
@@ -367,8 +466,22 @@ namespace ShuitNet.ORM.PostgreSQL
             }
         }
 
+        /// <summary>
+        /// Retrieves all records of the specified type, including those flagged as soft-deleted.
+        /// Blocks on the asynchronous call.
+        /// </summary>
+        /// <typeparam name="T">Represents the type of objects being retrieved from the database.</typeparam>
+        /// <returns>An enumerable collection of all records, deleted or not.</returns>
         public IEnumerable<T> GetAllWithDeleted<T>() => GetAllWithDeletedAsync<T>().Result;
 
+        /// <summary>
+        /// Retrieves all records of the specified type, including those flagged as soft-deleted,
+        /// filtering them based on a provided condition.
+        /// </summary>
+        /// <typeparam name="T">Represents the type of objects being retrieved from the database.</typeparam>
+        /// <param name="func">A function that determines whether a retrieved object should be included in the result set.</param>
+        /// <returns>An enumerable collection of objects that meet the specified condition.</returns>
+        /// <exception cref="InvalidOperationException">Thrown when no elements match the condition.</exception>
         public async Task<IEnumerable<T>> GetAllWithDeletedAsync<T>(Func<T, bool> func)
         {
             var tableName = GetTableName<T>();
@@ -393,8 +506,28 @@ namespace ShuitNet.ORM.PostgreSQL
             }
         }
 
+        /// <summary>
+        /// Retrieves all records of the specified type, including those flagged as soft-deleted,
+        /// filtering them based on a provided condition. Blocks on the asynchronous call.
+        /// </summary>
+        /// <typeparam name="T">Represents the type of objects being retrieved from the database.</typeparam>
+        /// <param name="func">A function that determines whether a retrieved object should be included in the result set.</param>
+        /// <returns>An enumerable collection of objects that meet the specified condition.</returns>
+        /// <exception cref="InvalidOperationException">Thrown when no elements match the condition.</exception>
         public IEnumerable<T> GetAllWithDeleted<T>(Func<T, bool> func) => GetAllWithDeletedAsync(func).Result;
 
+        /// <summary>
+        /// Deletes the record identified by <paramref name="key"/>. If <typeparamref name="T"/> has a
+        /// property marked with <see cref="SoftDeleteAttribute"/>, this performs a soft delete: a
+        /// <c>bool</c>-typed property is set to <c>true</c>, otherwise a <c>DateTime</c>/<c>DateTimeOffset</c>-typed
+        /// property is set to the current timestamp. Without a soft-delete property, the row is
+        /// physically removed (equivalent to <see cref="HardDeleteAsync{T}(object)"/>).
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="key">Primary key value of the record to delete.</param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="key"/> is null.</exception>
+        /// <exception cref="ArgumentException">Thrown when <paramref name="key"/> is an empty string.</exception>
         public async Task<int> DeleteAsync<T>(object key)
         {
             ArgumentNullException.ThrowIfNull(key, nameof(key));
@@ -442,8 +575,26 @@ namespace ShuitNet.ORM.PostgreSQL
             }
         }
 
+        /// <summary>
+        /// Deletes the record identified by <paramref name="key"/>. Blocks on the asynchronous call.
+        /// See <see cref="DeleteAsync{T}(object)"/> for soft-delete behavior.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="key">Primary key value of the record to delete.</param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="key"/> is null.</exception>
+        /// <exception cref="ArgumentException">Thrown when <paramref name="key"/> is an empty string.</exception>
         public int Delete<T>(object key) => DeleteAsync<T>(key).Result;
 
+        /// <summary>
+        /// Deletes the record whose primary key matches the corresponding property of
+        /// <paramref name="instance"/>. See <see cref="DeleteAsync{T}(object)"/> for soft-delete behavior.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="instance">Instance whose primary key value identifies the record to delete.</param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="instance"/> is null.</exception>
+        /// <exception cref="ArgumentException">Thrown when the primary key value on <paramref name="instance"/> is null.</exception>
         public async Task<int> DeleteAsync<T>(T instance)
         {
             ArgumentNullException.ThrowIfNull(instance, nameof(instance));
@@ -487,8 +638,27 @@ namespace ShuitNet.ORM.PostgreSQL
             }
         }
 
+        /// <summary>
+        /// Deletes the record whose primary key matches the corresponding property of
+        /// <paramref name="instance"/>. Blocks on the asynchronous call. See
+        /// <see cref="DeleteAsync{T}(object)"/> for soft-delete behavior.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="instance">Instance whose primary key value identifies the record to delete.</param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="instance"/> is null.</exception>
+        /// <exception cref="ArgumentException">Thrown when the primary key value on <paramref name="instance"/> is null.</exception>
         public int Delete<T>(T instance) => DeleteAsync(instance).Result;
 
+        /// <summary>
+        /// Permanently deletes the record identified by <paramref name="key"/> with a <c>DELETE</c>
+        /// statement, ignoring any <see cref="SoftDeleteAttribute"/> on <typeparamref name="T"/>.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="key">Primary key value of the record to delete.</param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="key"/> is null.</exception>
+        /// <exception cref="ArgumentException">Thrown when <paramref name="key"/> is an empty string.</exception>
         public async Task<int> HardDeleteAsync<T>(object key)
         {
             ArgumentNullException.ThrowIfNull(key, nameof(key));
@@ -512,8 +682,27 @@ namespace ShuitNet.ORM.PostgreSQL
             }
         }
 
+        /// <summary>
+        /// Permanently deletes the record identified by <paramref name="key"/>. Blocks on the
+        /// asynchronous call. Ignores any <see cref="SoftDeleteAttribute"/> on <typeparamref name="T"/>.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="key">Primary key value of the record to delete.</param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="key"/> is null.</exception>
+        /// <exception cref="ArgumentException">Thrown when <paramref name="key"/> is an empty string.</exception>
         public int HardDelete<T>(object key) => HardDeleteAsync<T>(key).Result;
 
+        /// <summary>
+        /// Permanently deletes the record whose primary key matches the corresponding property of
+        /// <paramref name="instance"/> with a <c>DELETE</c> statement, ignoring any
+        /// <see cref="SoftDeleteAttribute"/> on <typeparamref name="T"/>.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="instance">Instance whose primary key value identifies the record to delete.</param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="instance"/> is null.</exception>
+        /// <exception cref="ArgumentException">Thrown when the primary key value on <paramref name="instance"/> is null.</exception>
         public async Task<int> HardDeleteAsync<T>(T instance)
         {
             ArgumentNullException.ThrowIfNull(instance, nameof(instance));
@@ -537,8 +726,27 @@ namespace ShuitNet.ORM.PostgreSQL
             }
         }
 
+        /// <summary>
+        /// Permanently deletes the record whose primary key matches the corresponding property of
+        /// <paramref name="instance"/>. Blocks on the asynchronous call. Ignores any
+        /// <see cref="SoftDeleteAttribute"/> on <typeparamref name="T"/>.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="instance">Instance whose primary key value identifies the record to delete.</param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="instance"/> is null.</exception>
+        /// <exception cref="ArgumentException">Thrown when the primary key value on <paramref name="instance"/> is null.</exception>
         public int HardDelete<T>(T instance) => HardDeleteAsync(instance).Result;
 
+        /// <summary>
+        /// Updates the record whose primary key matches the corresponding property of
+        /// <paramref name="instance"/>, setting every column for a property that has no
+        /// <see cref="IgnoreAttribute"/> or <see cref="SerialAttribute"/> to that property's current value.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="instance">Instance containing the primary key and the new column values.</param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="instance"/> is null.</exception>
         public async Task<int> UpdateAsync<T>(T instance)
         {
             ArgumentNullException.ThrowIfNull(instance, nameof(instance));
@@ -569,6 +777,17 @@ namespace ShuitNet.ORM.PostgreSQL
             }
         }
 
+        /// <summary>
+        /// Executes an arbitrary SQL statement (INSERT/UPDATE/DELETE/DDL) that does not return rows.
+        /// </summary>
+        /// <param name="sql">SQL statement to execute. Reference parameters as <c>@PropertyName</c>.</param>
+        /// <param name="parameter">
+        /// An object (or <see cref="IDictionary{TKey, TValue}"/> of <see cref="string"/> to <see cref="object"/>)
+        /// whose public properties (or entries) supply the values for the SQL parameters. Pass <c>null</c> if
+        /// the statement has no parameters.
+        /// </param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentException">Thrown when <paramref name="parameter"/> is invalid.</exception>
         public async Task<int> ExecuteAsync(string sql, object? parameter = null)
         {
             try
@@ -591,8 +810,29 @@ namespace ShuitNet.ORM.PostgreSQL
             }
         }
 
+        /// <summary>
+        /// Executes an arbitrary SQL statement that does not return rows. Blocks on the asynchronous call.
+        /// </summary>
+        /// <param name="sql">SQL statement to execute. Reference parameters as <c>@PropertyName</c>.</param>
+        /// <param name="parameter">
+        /// An object (or <see cref="IDictionary{TKey, TValue}"/> of <see cref="string"/> to <see cref="object"/>)
+        /// whose public properties (or entries) supply the values for the SQL parameters. Pass <c>null</c> if
+        /// the statement has no parameters.
+        /// </param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentException">Thrown when <paramref name="parameter"/> is invalid.</exception>
         public int Execute(string sql, object? parameter = null) => ExecuteAsync(sql, parameter).Result;
 
+        /// <summary>
+        /// Inserts a new record. Properties marked with <see cref="IgnoreAttribute"/> or
+        /// <see cref="SerialAttribute"/>, and properties whose value is <c>null</c>, are omitted from the
+        /// generated <c>INSERT</c> statement (letting the database apply its own default, e.g. an
+        /// auto-generated serial/identity value).
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="instance">Instance whose property values are inserted.</param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="instance"/> is null.</exception>
         public async Task<int> InsertAsync<T>(T instance)
         {
             if (instance == null) throw new ArgumentNullException(nameof(instance));
@@ -622,8 +862,26 @@ namespace ShuitNet.ORM.PostgreSQL
             }
         }
 
+        /// <summary>
+        /// Inserts a new record. Blocks on the asynchronous call. See
+        /// <see cref="InsertAsync{T}(T)"/> for which properties are included.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="instance">Instance whose property values are inserted.</param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="instance"/> is null.</exception>
         public int Insert<T>(T instance) => InsertAsync(instance).Result;
 
+        /// <summary>
+        /// Inserts multiple records in a single multi-row <c>INSERT</c> statement. Every row uses the
+        /// same set of columns, determined by the properties of <typeparamref name="T"/> excluding those
+        /// marked with <see cref="IgnoreAttribute"/> or <see cref="SerialAttribute"/> (unlike
+        /// <see cref="InsertAsync{T}(T)"/>, per-row null values do not remove a column). Does nothing
+        /// and returns 0 when <paramref name="instances"/> is empty.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="instances">The records to insert.</param>
+        /// <returns>The number of affected rows.</returns>
         public async Task<int> InsertBulkAsync<T>(IEnumerable<T> instances)
         {
             var list = instances.ToList();
@@ -660,8 +918,26 @@ namespace ShuitNet.ORM.PostgreSQL
             }
         }
 
+        /// <summary>
+        /// Inserts multiple records in a single multi-row <c>INSERT</c> statement. Blocks on the
+        /// asynchronous call. See <see cref="InsertBulkAsync{T}(IEnumerable{T})"/> for details.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="instances">The records to insert.</param>
+        /// <returns>The number of affected rows.</returns>
         public int InsertBulk<T>(IEnumerable<T> instances) => InsertBulkAsync(instances).Result;
 
+        /// <summary>
+        /// Inserts a new record, or updates the existing one when the primary key already exists, using
+        /// PostgreSQL's <c>INSERT ... ON CONFLICT ("key") DO UPDATE SET</c> syntax. Only properties with a
+        /// non-null value (and without <see cref="IgnoreAttribute"/> or <see cref="SerialAttribute"/>) are
+        /// included in the insert list and in the conflict update clause; the primary key column itself is
+        /// excluded from the update clause.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="instance">Instance whose property values are inserted or used to update the conflicting row.</param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="instance"/> is null.</exception>
         public async Task<int> UpsertAsync<T>(T instance)
         {
             ArgumentNullException.ThrowIfNull(instance, nameof(instance));
@@ -696,8 +972,28 @@ namespace ShuitNet.ORM.PostgreSQL
             }
         }
 
+        /// <summary>
+        /// Inserts a new record, or updates the existing one on primary key conflict. Blocks on the
+        /// asynchronous call. See <see cref="UpsertAsync{T}(T)"/> for details.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="instance">Instance whose property values are inserted or used to update the conflicting row.</param>
+        /// <returns>The number of affected rows.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="instance"/> is null.</exception>
         public int Upsert<T>(T instance) => UpsertAsync(instance).Result;
 
+        /// <summary>
+        /// Inserts a new record using an <c>INSERT ... RETURNING *</c> statement and maps the returned
+        /// row back to <typeparamref name="T"/>, which reflects any database-computed values (e.g. a
+        /// serial primary key or default column values) that were not supplied on <paramref name="instance"/>.
+        /// Properties marked with <see cref="IgnoreAttribute"/> or <see cref="SerialAttribute"/>, and
+        /// properties whose value is <c>null</c>, are omitted from the insert list.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="instance">Instance whose property values are inserted.</param>
+        /// <returns>The inserted record as returned by the database.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="instance"/> is null.</exception>
+        /// <exception cref="InvalidOperationException">Thrown when the insert does not return any row.</exception>
         public async Task<T> InsertAndGetAsync<T>(T instance)
         {
             ArgumentNullException.ThrowIfNull(instance, nameof(instance));
@@ -740,8 +1036,30 @@ namespace ShuitNet.ORM.PostgreSQL
             }
         }
 
+        /// <summary>
+        /// Inserts a new record and returns the row as stored by the database. Blocks on the
+        /// asynchronous call. See <see cref="InsertAndGetAsync{T}(T)"/> for details.
+        /// </summary>
+        /// <typeparam name="T">Data class</typeparam>
+        /// <param name="instance">Instance whose property values are inserted.</param>
+        /// <returns>The inserted record as returned by the database.</returns>
+        /// <exception cref="ArgumentNullException">Thrown when <paramref name="instance"/> is null.</exception>
+        /// <exception cref="InvalidOperationException">Thrown when the insert does not return any row.</exception>
         public T InsertAndGet<T>(T instance) => InsertAndGetAsync(instance).Result;
 
+        /// <summary>
+        /// Executes an arbitrary SQL query and maps each returned row to <typeparamref name="T"/>. If
+        /// <typeparamref name="T"/> is a scalar type (see <see cref="IsScalarType"/>), the first column of
+        /// each row is converted to <typeparamref name="T"/> instead of being mapped as an object.
+        /// </summary>
+        /// <typeparam name="T">The type each row (or scalar column) is converted/mapped to.</typeparam>
+        /// <param name="sql">SQL query to execute. Reference parameters as <c>@PropertyName</c>.</param>
+        /// <param name="parameter">
+        /// An object (or <see cref="IDictionary{TKey, TValue}"/> of <see cref="string"/> to <see cref="object"/>)
+        /// whose public properties (or entries) supply the values for the SQL parameters. Pass <c>null</c> if
+        /// the query has no parameters.
+        /// </param>
+        /// <returns>The rows returned by the query, mapped to <typeparamref name="T"/>.</returns>
         public async Task<IEnumerable<T>> QueryAsync<T>(string sql, object? parameter = null)
         {
             try
@@ -773,8 +1091,33 @@ namespace ShuitNet.ORM.PostgreSQL
             }
         }
 
+        /// <summary>
+        /// Executes an arbitrary SQL query and maps each returned row to <typeparamref name="T"/>.
+        /// Blocks on the asynchronous call. See <see cref="QueryAsync{T}(string, object?)"/> for details.
+        /// </summary>
+        /// <typeparam name="T">The type each row (or scalar column) is converted/mapped to.</typeparam>
+        /// <param name="sql">SQL query to execute. Reference parameters as <c>@PropertyName</c>.</param>
+        /// <param name="parameter">
+        /// An object (or <see cref="IDictionary{TKey, TValue}"/> of <see cref="string"/> to <see cref="object"/>)
+        /// whose public properties (or entries) supply the values for the SQL parameters. Pass <c>null</c> if
+        /// the query has no parameters.
+        /// </param>
+        /// <returns>The rows returned by the query, mapped to <typeparamref name="T"/>.</returns>
         public IEnumerable<T> Query<T>(string sql, object? parameter = null) => QueryAsync<T>(sql, parameter).Result;
 
+        /// <summary>
+        /// Executes an arbitrary SQL query and maps the first returned row to <typeparamref name="T"/>
+        /// (or converts its first column if <typeparamref name="T"/> is a scalar type).
+        /// </summary>
+        /// <typeparam name="T">The type the first row (or scalar column) is converted/mapped to.</typeparam>
+        /// <param name="sql">SQL query to execute. Reference parameters as <c>@PropertyName</c>.</param>
+        /// <param name="parameter">
+        /// An object (or <see cref="IDictionary{TKey, TValue}"/> of <see cref="string"/> to <see cref="object"/>)
+        /// whose public properties (or entries) supply the values for the SQL parameters. Pass <c>null</c> if
+        /// the query has no parameters.
+        /// </param>
+        /// <returns>The first row returned by the query, mapped to <typeparamref name="T"/>.</returns>
+        /// <exception cref="InvalidOperationException">Thrown when the query returns no rows.</exception>
         public async Task<T> QueryFirstAsync<T>(string sql, object? parameter = null)
         {
             try
@@ -801,6 +1144,19 @@ namespace ShuitNet.ORM.PostgreSQL
             }
         }
 
+        /// <summary>
+        /// Executes an arbitrary SQL query and maps the first returned row to <typeparamref name="T"/>.
+        /// Blocks on the asynchronous call. See <see cref="QueryFirstAsync{T}(string, object?)"/> for details.
+        /// </summary>
+        /// <typeparam name="T">The type the first row (or scalar column) is converted/mapped to.</typeparam>
+        /// <param name="sql">SQL query to execute. Reference parameters as <c>@PropertyName</c>.</param>
+        /// <param name="parameter">
+        /// An object (or <see cref="IDictionary{TKey, TValue}"/> of <see cref="string"/> to <see cref="object"/>)
+        /// whose public properties (or entries) supply the values for the SQL parameters. Pass <c>null</c> if
+        /// the query has no parameters.
+        /// </param>
+        /// <returns>The first row returned by the query, mapped to <typeparamref name="T"/>.</returns>
+        /// <exception cref="InvalidOperationException">Thrown when the query returns no rows.</exception>
         public T QueryFirst<T>(string sql, object? parameter = null) => QueryFirstAsync<T>(sql, parameter).Result;
 
         /// <summary>
@@ -833,6 +1189,13 @@ namespace ShuitNet.ORM.PostgreSQL
             }
         }
 
+        /// <summary>
+        /// Execute a SQL query and return a single scalar value. Blocks on the asynchronous call.
+        /// </summary>
+        /// <typeparam name="T">The type of the scalar value</typeparam>
+        /// <param name="sql">SQL query</param>
+        /// <param name="parameter">Parameters</param>
+        /// <returns>Scalar value</returns>
         public T ExecuteScalar<T>(string sql, object? parameter = null) => ExecuteScalarAsync<T>(sql, parameter).Result;
 
         /// <summary>
@@ -971,6 +1334,15 @@ namespace ShuitNet.ORM.PostgreSQL
             return fallback?.Name;
         }
 
+        /// <summary>
+        /// Adds a command parameter for a mapped property, applying attribute-driven conversions:
+        /// <see cref="ForeignKeyAttribute"/> converts the value via <see cref="ForeignKeyConverter"/>,
+        /// <see cref="JsonbAttribute"/>/<see cref="JsonAttribute"/> write the value as <c>jsonb</c>/<c>json</c>
+        /// (serialized to JSON, except <see cref="string"/> properties which are treated as JSON text; see
+        /// <see cref="ToJsonText(PropertyInfo, object)"/>), enum properties are stored as their string name, and
+        /// generic collections of strings are passed as string arrays. Falls back to
+        /// <see cref="AddParameterWithProperType(NpgsqlCommand, string, object?)"/> otherwise.
+        /// </summary>
         private static void AddPropertyParameter(NpgsqlCommand command, string paramName, PropertyInfo property, object? value)
         {
             if (value == null)
@@ -986,12 +1358,12 @@ namespace ShuitNet.ORM.PostgreSQL
             }
             if (property.GetCustomAttribute<JsonbAttribute>() != null)
             {
-                command.Parameters.Add(new NpgsqlParameter(paramName, NpgsqlDbType.Jsonb) { Value = JsonSerializer.Serialize(value) });
+                command.Parameters.Add(new NpgsqlParameter(paramName, NpgsqlDbType.Jsonb) { Value = ToJsonText(property, value) });
                 return;
             }
             if (property.GetCustomAttribute<JsonAttribute>() != null)
             {
-                command.Parameters.Add(new NpgsqlParameter(paramName, NpgsqlDbType.Json) { Value = JsonSerializer.Serialize(value) });
+                command.Parameters.Add(new NpgsqlParameter(paramName, NpgsqlDbType.Json) { Value = ToJsonText(property, value) });
                 return;
             }
             if (property.PropertyType.IsEnum)
@@ -1010,6 +1382,45 @@ namespace ShuitNet.ORM.PostgreSQL
             AddParameterWithProperType(command, paramName, value);
         }
 
+        /// <summary>
+        /// Converts a <see cref="JsonbAttribute"/>/<see cref="JsonAttribute"/> property value to the JSON text
+        /// sent to PostgreSQL. This is the write-side counterpart of the read path in
+        /// <see cref="SetValue{T}(PropertyInfo, ref T, object)"/>, which returns the column text as-is for
+        /// <see cref="string"/> properties.
+        /// <list type="bullet">
+        /// <item>Property declared as <see cref="string"/>: the value is already JSON text and is passed through
+        /// unchanged (not serialized again). It must be valid JSON, otherwise an <see cref="ArgumentException"/>
+        /// naming the property is thrown before the query is sent.</item>
+        /// <item>Any other declared type (including <see cref="object"/>, even when the runtime value is a
+        /// string): the value is serialized with <see cref="JsonSerializer"/>. For <see cref="object"/> this means
+        /// a string value is stored as a JSON string and reads back as a <see cref="JsonElement"/>.</item>
+        /// </list>
+        /// </summary>
+        private static string ToJsonText(PropertyInfo property, object value)
+        {
+            if (property.PropertyType != typeof(string))
+            {
+                return JsonSerializer.Serialize(value);
+            }
+            var text = (string)value;
+            try
+            {
+                using var _ = JsonDocument.Parse(text);
+            }
+            catch (JsonException ex)
+            {
+                throw new ArgumentException(
+                    $"Property '{property.DeclaringType?.Name}.{property.Name}' is a string with [Json]/[Jsonb] and must contain valid JSON text: {ex.Message}",
+                    property.Name, ex);
+            }
+            return text;
+        }
+
+        /// <summary>
+        /// Maps the current row of <paramref name="reader"/> to a new instance of <typeparamref name="T"/>
+        /// by matching each column name to a property via <see cref="GetPropertyName{T}(string)"/> and
+        /// applying <see cref="SetValue{T}(PropertyInfo, ref T, object)"/> conversions.
+        /// </summary>
         private static T MapRow<T>(System.Data.Common.DbDataReader reader)
         {
             var instance = Activator.CreateInstance<T>();
@@ -1159,6 +1570,7 @@ namespace ShuitNet.ORM.PostgreSQL
             }
         }
 
+        /// <summary>Determines whether a type should be read as a single scalar column rather than mapped as an object.</summary>
         private static bool IsScalarType(Type type)
         {
             return type == typeof(string)
@@ -1170,12 +1582,19 @@ namespace ShuitNet.ORM.PostgreSQL
                 || type == typeof(TimeSpan);
         }
 
+        /// <summary>Returns the property of <typeparamref name="T"/> marked with <see cref="SoftDeleteAttribute"/>, or <c>null</c> if none.</summary>
         private static PropertyInfo? GetSoftDeleteProperty<T>()
         {
             return typeof(T).GetProperties()
                 .FirstOrDefault(p => p.GetCustomAttribute<SoftDeleteAttribute>() != null);
         }
 
+        /// <summary>
+        /// Builds the SQL predicate that excludes soft-deleted rows for <typeparamref name="T"/>: a
+        /// <c>bool</c>-typed soft-delete column is compared to <c>false</c>, otherwise (a
+        /// <c>DateTime</c>/<c>DateTimeOffset</c> "deleted at" column) it must be <c>NULL</c>.
+        /// Returns <c>null</c> when <typeparamref name="T"/> has no <see cref="SoftDeleteAttribute"/> property.
+        /// </summary>
         private static string? BuildSoftDeleteFilter<T>()
         {
             var prop = GetSoftDeleteProperty<T>();
@@ -1190,6 +1609,16 @@ namespace ShuitNet.ORM.PostgreSQL
         private static string ConvertToSnakeCase(string pascalCaseStr) => NamingConverter.ToSnakeCase(pascalCaseStr);
         private static string ConvertToKebabCase(string pascalCaseStr) => NamingConverter.ToKebabCase(pascalCaseStr);
 
+        /// <summary>
+        /// Assigns a database value read from a reader to <paramref name="property"/> on
+        /// <paramref name="instance"/>, applying attribute/type-driven conversions: properties marked
+        /// <see cref="IgnoreAttribute"/> are skipped, <see cref="ForeignKeyAttribute"/> values are converted
+        /// via <see cref="ForeignKeyConverter"/>, <see cref="MaskAttribute"/> values are masked (via the
+        /// attribute's function or replacement character), <see cref="JsonbAttribute"/>/<see cref="JsonAttribute"/>
+        /// values are JSON-deserialized, enum properties are parsed from a string or converted from an int,
+        /// <c>List&lt;T&gt;</c> properties are built from a returned array, and <see cref="Guid"/> values are
+        /// converted to/from <see cref="string"/> as needed.
+        /// </summary>
         private static void SetValue<T>(PropertyInfo property, ref T instance, object value)
         {
             if (property.GetCustomAttribute<IgnoreAttribute>() != null)

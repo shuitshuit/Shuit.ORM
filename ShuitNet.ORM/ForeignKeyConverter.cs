@@ -4,8 +4,17 @@ using System.Reflection;
 
 namespace ShuitNet.ORM
 {
+    /// <summary>
+    /// Converts raw database values to/from the CLR types used on foreign-key and scalar properties,
+    /// including converting a raw key value into a populated related-entity instance.
+    /// </summary>
     internal static class ForeignKeyConverter
     {
+        /// <summary>
+        /// Converts <paramref name="value"/> (as read from the database) to the type of the target
+        /// property. If <paramref name="info"/>'s type is a related entity type (not a primitive),
+        /// a new instance is created with its <see cref="KeyAttribute"/> property set to <paramref name="value"/>.
+        /// </summary>
         internal static object SetData(PropertyInfo info, object value)
         {
             var type = info.PropertyType;
@@ -42,6 +51,12 @@ namespace ShuitNet.ORM
             return instance!;
         }
 
+        /// <summary>
+        /// Extracts the value of <paramref name="instance"/>'s <see cref="KeyAttribute"/> property
+        /// (or, if <paramref name="instance"/> is an enum, its own value) and converts it to
+        /// <paramref name="convertTo"/> so it can be sent to the database as a foreign key value.
+        /// </summary>
+        /// <exception cref="ArgumentException"><paramref name="instance"/> has no <see cref="KeyAttribute"/> property.</exception>
         internal static object GetData(object instance, Type convertTo)
         {
             var type = instance.GetType();
